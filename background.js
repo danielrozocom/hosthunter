@@ -103,7 +103,14 @@ async function processTab(toolKey, tab) {
   const urlObj = new URL(tab.url);
   const domain = getRootDomain(urlObj.hostname);
 
-  const param = (toolKey === 'webcheck') ? tab.url : domain;
+  let param;
+  if (toolKey === 'webcheck') {
+    param = tab.url;
+  } else if (toolKey === 'subdomains') {
+    param = domain; // Dominio raíz
+  } else {
+    param = urlObj.hostname; // Subdominio completo para Whois y Hosting
+  }
   const targetUrl = tool.getUrl(param);
 
   const existingTabs = await chrome.tabs.query({ url: tool.match });
