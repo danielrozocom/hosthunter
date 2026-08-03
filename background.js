@@ -78,17 +78,23 @@ async function processTab(toolKey, tab) {
   const existingTabs = await chrome.tabs.query({ url: tool.match });
 
   if (existingTabs.length > 0) {
+    // Si ya existe la pestaña, solo actualiza la URL
     chrome.tabs.update(existingTabs[0].id, { url: targetUrl, active: false });
   } else {
-    chrome.tabs.create({ url: targetUrl, active: false });
+    // Abre primero el sitio original para que el botón "Atrás" funcione,
+    // luego navega a la herramienta (da historial a la pestaña)
+    const newTab = await chrome.tabs.create({ url: tab.url, active: false });
+    setTimeout(() => {
+      chrome.tabs.update(newTab.id, { url: targetUrl });
+    }, 300);
   }
 }
 
-// 2. Manejo del Clic Izquierdo (Whois + Hosting + Subdominios)
-chrome.action.onClicked.addListener((tab) => {
-  processTab('whois', tab);
-  processTab('hosting', tab);
-  processTab('subdomains', tab);
+// 2. Manejo del Clic Izquierdo (Whois → Hosting → Subdominios, en orden)
+chrome.action.onClicked.addListener(async (tab) => {
+  await processTab('whois', tab);
+  await processTab('hosting', tab);
+  await processTab('subdomains', tab);
 });
 
 // 3. Manejo del Clic Derecho
