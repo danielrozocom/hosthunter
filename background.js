@@ -25,6 +25,37 @@ const tools = {
   }
 };
 
+function getRootDomain(hostname) {
+  const parts = hostname.split('.');
+  if (parts.length <= 2) return hostname;
+
+  // List of common second-level domains for ccTLDs
+  const ccTLDs = new Set([
+    'co', 'uk', 'mx', 'ar', 'br', 've', 'pe', 'cl', 'ec', 'bo', 'py', 'uy', 
+    'gt', 'sv', 'hn', 'ni', 'cr', 'pa', 'do', 'cu', 'es', 'fr', 'us', 'ca', 
+    'jp', 'cn', 'ru', 'de', 'it', 'nl', 'se', 'no', 'dk', 'fi', 'pt', 'gr', 
+    'ch', 'at', 'pl', 'hu', 'cz', 'ro', 'bg', 'hr', 'si', 'sk', 'lt', 'lv', 
+    'ee', 'is', 'ie', 'nz', 'za', 'kr', 'tw', 'hk', 'sg', 'my', 'th', 'id', 
+    'ph', 'vn', 'in', 'pk', 'bd', 'lk', 'np', 'il', 'ae', 'sa', 'eg', 'ma', 
+    'dz', 'tn', 'ly', 'ke', 'ng', 'gh', 'tz', 'ug', 'zm', 'zw', 'mu'
+  ]);
+
+  const slds = new Set([
+    'com', 'co', 'edu', 'ac', 'org', 'or', 'gob', 'gov', 'net', 'ne', 'mil', 'nom', 'me', 'web', 'info'
+  ]);
+
+  const last = parts[parts.length - 1];
+  const secondLast = parts[parts.length - 2];
+
+  // If it's a ccTLD and a common SLD, it's a 3-part domain (e.g., example.edu.co)
+  if (ccTLDs.has(last) && slds.has(secondLast)) {
+    return parts.slice(-3).join('.');
+  }
+
+  // Otherwise, it's a 2-part domain (e.g., example.com)
+  return parts.slice(-2).join('.');
+}
+
 // 1. Limpiar y Crear el menú al instalar/actualizar
 chrome.runtime.onInstalled.addListener(() => {
   // Primero removemos todo para evitar errores de ID duplicado
@@ -70,7 +101,7 @@ async function processTab(toolKey, tab) {
 
   const tool = tools[toolKey];
   const urlObj = new URL(tab.url);
-  const domain = urlObj.hostname.replace(/^www\./, '');
+  const domain = getRootDomain(urlObj.hostname);
 
   const param = (toolKey === 'webcheck') ? tab.url : domain;
   const targetUrl = tool.getUrl(param);
