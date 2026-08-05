@@ -3,25 +3,29 @@ const tools = {
     id: "open-whois",
     title: "Consultar Whois",
     getUrl: (domain) => `https://www.whois.com/whois/${domain}`,
-    match: "*://www.whois.com/whois/*"
+    match: "*://www.whois.com/whois/*",
+    urlPrefix: "https://www.whois.com/whois/"
   },
   hosting: {
     id: "open-hosting",
     title: "Consultar Hosting",
     getUrl: (domain) => `https://hosting-checker.net/websites/${domain}`,
-    match: "*://hosting-checker.net/websites/*"
+    match: "*://hosting-checker.net/websites/*",
+    urlPrefix: "https://hosting-checker.net/websites/"
   },
   subdomains: {
     id: "open-subdomains",
     title: "Consultar Subdominios (Digger)",
     getUrl: (domain) => `https://digger.tools/lookup/${domain}/subdomains`,
-    match: "*://digger.tools/lookup/*"
+    match: "*://digger.tools/lookup/*",
+    urlPrefix: "https://digger.tools/lookup/"
   },
   webcheck: {
     id: "open-webcheck",
     title: "Análisis con Web-Check",
     getUrl: (fullUrl) => `https://web-check.xyz/check/${encodeURIComponent(fullUrl)}`,
-    match: "*://web-check.xyz/check/*"
+    match: "*://web-check.xyz/check/*",
+    urlPrefix: "https://web-check.xyz/check/"
   }
 };
 
@@ -56,46 +60,52 @@ function getRootDomain(hostname) {
   return parts.slice(-2).join('.');
 }
 
-// 1. Limpiar y Crear el menú al instalar/actualizar
-chrome.runtime.onInstalled.addListener(() => {
-  // Primero removemos todo para evitar errores de ID duplicado
+// ── Menú contextual ──────────────────────────────────────────────────────────
+// Usamos removeAll cada vez que el service worker arranca para evitar
+// que los ítems se dupliquen/tripliquen cuando el worker se reinicia.
+function buildContextMenus() {
   chrome.contextMenus.removeAll(() => {
-    // Luego creamos uno por uno
-    chrome.contextMenus.create({
-      id: tools.whois.id,
-      title: tools.whois.title,
-      contexts: ["action"]
-    });
-
-    chrome.contextMenus.create({
-      id: tools.hosting.id,
-      title: tools.hosting.title,
-      contexts: ["action"]
-    });
-
-    chrome.contextMenus.create({
-      id: tools.subdomains.id,
-      title: tools.subdomains.title,
-      contexts: ["action"]
-    });
-
-    // Separador
-    chrome.contextMenus.create({
-      id: "sep",
-      type: "separator",
-      contexts: ["action"]
-    });
-
-    // Web-Check (Solo en clic derecho)
-    chrome.contextMenus.create({
-      id: tools.webcheck.id,
-      title: tools.webcheck.title,
-      contexts: ["action"]
-    });
+    chrome.contextMenus.create({ id: tools.whois.id,      title: tools.whois.title,      contexts: ["action"] });
+    chrome.contextMenus.create({ id: tools.hosting.id,    title: tools.hosting.title,    contexts: ["action"] });
+    chrome.contextMenus.create({ id: tools.subdomains.id, title: tools.subdomains.title, contexts: ["action"] });
+    chrome.contextMenus.create({ id: "sep", type: "separator",                            contexts: ["action"] });
+    chrome.contextMenus.create({ id: tools.webcheck.id,   title: tools.webcheck.title,   contexts: ["action"] });
   });
-});
+}
 
-// Función para procesar las pestañas
+// Se llama al instalar, al arrancar Chrome y al reactivarse el service worker.
+chrome.runtime.onInstalled.addListener(buildContextMenus);
+chrome.runtime.onStartup.addListener(buildContextMenus);
+// Garantía extra: construimos el menú cada vez que el service worker se inicia.
+buildContextMenus();
+
+// ── Lógica de pestañas ───────────────────────────────────────────────────────
+
+/**
+ * Busca una pestaña existente de la herramienta comparando el prefijo de URL.
+ * Más confiable que chrome.tabs.query con pattern, que falla si la pestaña
+ * está cargando todavía o ha sufrido redirecciones.
+ */
+async function findToolTab(tool) {
+  const allTabs = await chrome.tabs.query({});
+  return allTabs.find(t => t.url && t.url.startsWith(tool.urlPrefix)) || null;
+}
+
+/**
+ * Espera a que una pestaña nueva termine de cargar la URL de origen y luego
+ * navega a la herramienta, dejando historial real para que "Atrás" funcione.
+ */
+function navigateAfterLoad(tabId, targetUrl) {
+  function onUpdated(updatedTabId, changeInfo) {
+    if (updatedTabId !== tabId) return;
+    if (changeInfo.status === 'complete') {
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      chrome.tabs.update(tabId, { url: targetUrl });
+    }
+  }
+  chrome.tabs.onUpdated.addListener(onUpdated);
+}
+
 async function processTab(toolKey, tab) {
   if (!tab.url || !tab.url.startsWith('http')) return;
 
@@ -111,34 +121,36 @@ async function processTab(toolKey, tab) {
   } else {
     param = urlObj.hostname; // Subdominio completo para Whois y Hosting
   }
+
   const targetUrl = tool.getUrl(param);
 
-  const existingTabs = await chrome.tabs.query({ url: tool.match });
+  // Buscar pestaña existente por prefijo de URL
+  const existingTab = await findToolTab(tool);
 
-  if (existingTabs.length > 0) {
-    // Si ya existe la pestaña, solo actualiza la URL
-    chrome.tabs.update(existingTabs[0].id, { url: targetUrl, active: false });
+  if (existingTab) {
+    // Pestaña ya existe: solo actualiza la URL
+    chrome.tabs.update(existingTab.id, { url: targetUrl, active: false });
   } else {
-    // Abre primero el sitio original para que el botón "Atrás" funcione,
-    // luego navega a la herramienta (da historial a la pestaña)
+    // Nueva pestaña: carga primero el sitio original para crear historial,
+    // luego navega a la herramienta cuando la carga termine.
     const newTab = await chrome.tabs.create({ url: tab.url, active: false });
-    setTimeout(() => {
-      chrome.tabs.update(newTab.id, { url: targetUrl });
-    }, 300);
+    navigateAfterLoad(newTab.id, targetUrl);
   }
 }
 
-// 2. Manejo del Clic Izquierdo (Whois → Hosting → Subdominios, en orden)
+// ── Listeners de clic ────────────────────────────────────────────────────────
+
+// Clic izquierdo: abre Whois, Hosting y Subdominios
 chrome.action.onClicked.addListener(async (tab) => {
   await processTab('whois', tab);
   await processTab('hosting', tab);
   await processTab('subdomains', tab);
 });
 
-// 3. Manejo del Clic Derecho
+// Clic derecho (menú contextual)
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === tools.whois.id) processTab('whois', tab);
-  if (info.menuItemId === tools.hosting.id) processTab('hosting', tab);
+  if (info.menuItemId === tools.whois.id)      processTab('whois', tab);
+  if (info.menuItemId === tools.hosting.id)    processTab('hosting', tab);
   if (info.menuItemId === tools.subdomains.id) processTab('subdomains', tab);
-  if (info.menuItemId === tools.webcheck.id) processTab('webcheck', tab);
+  if (info.menuItemId === tools.webcheck.id)   processTab('webcheck', tab);
 });
