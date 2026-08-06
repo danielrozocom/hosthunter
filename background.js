@@ -91,21 +91,6 @@ async function findToolTab(tool) {
   return allTabs.find(t => t.url && t.url.startsWith(tool.urlPrefix)) || null;
 }
 
-/**
- * Espera a que una pestaña nueva termine de cargar la URL de origen y luego
- * navega a la herramienta, dejando historial real para que "Atrás" funcione.
- */
-function navigateAfterLoad(tabId, targetUrl) {
-  function onUpdated(updatedTabId, changeInfo) {
-    if (updatedTabId !== tabId) return;
-    if (changeInfo.status === 'complete') {
-      chrome.tabs.onUpdated.removeListener(onUpdated);
-      chrome.tabs.update(tabId, { url: targetUrl });
-    }
-  }
-  chrome.tabs.onUpdated.addListener(onUpdated);
-}
-
 async function processTab(toolKey, tab) {
   if (!tab.url || !tab.url.startsWith('http')) return;
 
@@ -131,10 +116,8 @@ async function processTab(toolKey, tab) {
     // Pestaña ya existe: solo actualiza la URL
     chrome.tabs.update(existingTab.id, { url: targetUrl, active: false });
   } else {
-    // Nueva pestaña: carga primero el sitio original para crear historial,
-    // luego navega a la herramienta cuando la carga termine.
-    const newTab = await chrome.tabs.create({ url: tab.url, active: false });
-    navigateAfterLoad(newTab.id, targetUrl);
+    // Nueva pestaña: abre directamente la URL de la herramienta
+    await chrome.tabs.create({ url: targetUrl, active: false });
   }
 }
 
