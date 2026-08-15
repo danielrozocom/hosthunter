@@ -10,6 +10,7 @@
   - 🔍 **Whois:** Datos del registrador y dominio ([Whois.com](https://www.whois.com)).
   - 🌐 **Hosting:** Proveedor de alojamiento web ([Hosting-Checker](https://hosting-checker.net)).
   - 📡 **Subdominios:** Búsqueda y descubrimiento de subdominios ([Digger.tools](https://digger.tools)).
+  - 🛡️ **SecurityTrails:** Búsqueda por dominio raíz / apex domain ([SecurityTrails](https://securitytrails.com)).
 - 🖱️ **Clic Derecho (Menú de Contexto):**
   - Realiza un análisis profundo con **Web-Check** ([web-check.xyz](https://web-check.xyz)).
   - Accede individualmente a cualquiera de las herramientas de consulta.
@@ -25,7 +26,7 @@ Al ser una extensión personalizada, se instala en **Modo Desarrollador**:
    ```bash
    git clone https://github.com/danielrozocom/hosthunter.git
    ```
-2. Abre tu navegador e ingresa a la sección de extensiones:
+2. Abre tu navegador e ingresa a la sección de extensions:
    - **Chrome:** `chrome://extensions/`
    - **Brave:** `brave://extensions/`
    - **Edge:** `edge://extensions/`
@@ -39,7 +40,7 @@ Al ser una extensión personalizada, se instala en **Modo Desarrollador**:
 ## 📖 Modo de Uso
 
 1. Navega a cualquier página web (por ejemplo, `https://example.com`).
-2. **Clic normal en el icono:** Abre automáticamente las pestañas de **Whois**, **Hosting** y **Subdominios (Digger)** en segundo plano para el dominio actual.
+2. **Clic normal en el icono:** Abre automáticamente las pestañas de **Whois**, **Hosting**, **Subdominios (Digger)** y **SecurityTrails** en segundo plano para el dominio actual.
 3. **Clic derecho en el icono:** Muestra un menú desplegable para abrir herramientas individuales o realizar el análisis con **Web-Check**.
 
 ---

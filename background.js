@@ -20,6 +20,13 @@ const tools = {
     match: "*://digger.tools/lookup/*",
     urlPrefix: "https://digger.tools/lookup/"
   },
+  securitytrails: {
+    id: "open-securitytrails",
+    title: "Consultar SecurityTrails",
+    getUrl: (domain) => `https://securitytrails.com/list/apex_domain/${domain}`,
+    match: "*://securitytrails.com/list/apex_domain/*",
+    urlPrefix: "https://securitytrails.com/list/apex_domain/"
+  },
   webcheck: {
     id: "open-webcheck",
     title: "Análisis con Web-Check",
@@ -65,11 +72,12 @@ function getRootDomain(hostname) {
 // que los ítems se dupliquen/tripliquen cuando el worker se reinicia.
 function buildContextMenus() {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: tools.whois.id,      title: tools.whois.title,      contexts: ["action"] });
-    chrome.contextMenus.create({ id: tools.hosting.id,    title: tools.hosting.title,    contexts: ["action"] });
-    chrome.contextMenus.create({ id: tools.subdomains.id, title: tools.subdomains.title, contexts: ["action"] });
-    chrome.contextMenus.create({ id: "sep", type: "separator",                            contexts: ["action"] });
-    chrome.contextMenus.create({ id: tools.webcheck.id,   title: tools.webcheck.title,   contexts: ["action"] });
+    chrome.contextMenus.create({ id: tools.whois.id,          title: tools.whois.title,          contexts: ["action"] });
+    chrome.contextMenus.create({ id: tools.hosting.id,        title: tools.hosting.title,        contexts: ["action"] });
+    chrome.contextMenus.create({ id: tools.subdomains.id,     title: tools.subdomains.title,     contexts: ["action"] });
+    chrome.contextMenus.create({ id: tools.securitytrails.id, title: tools.securitytrails.title, contexts: ["action"] });
+    chrome.contextMenus.create({ id: "sep", type: "separator",                                contexts: ["action"] });
+    chrome.contextMenus.create({ id: tools.webcheck.id,       title: tools.webcheck.title,       contexts: ["action"] });
   });
 }
 
@@ -82,58 +90,81 @@ buildContextMenus();
 // ── Lógica de pestañas ───────────────────────────────────────────────────────
 
 /**
- * Busca una pestaña existente de la herramienta comparando el prefijo de URL.
- * Más confiable que chrome.tabs.query con pattern, que falla si la pestaña
- * está cargando todavía o ha sufrido redirecciones.
+ * Busca una pestaña existente para la herramienta dada.
+ * Revisa el prefijo de URL y el origen (hostname) por si el sitio redireccionó (p.ej. de HTTP a HTTPS o a login/subRuta).
  */
 async function findToolTab(tool) {
   const allTabs = await chrome.tabs.query({});
-  return allTabs.find(t => t.url && t.url.startsWith(tool.urlPrefix)) || null;
+  const toolHost = new URL(tool.urlPrefix).hostname;
+  return allTabs.find(t => {
+    if (!t.url) return false;
+    if (t.url.startsWith(tool.urlPrefix)) return true;
+    try {
+      const u = new URL(t.url);
+      return u.hostname === toolHost || u.hostname.endsWith('.' + toolHost);
+    } catch (e) {
+      return false;
+    }
+  }) || null;
 }
 
-async function processTab(toolKey, tab) {
-  if (!tab.url || !tab.url.startsWith('http')) return;
+async function processTab(toolKey, currentTab, targetIndex) {
+  if (!currentTab.url || !currentTab.url.startsWith('http')) return;
 
   const tool = tools[toolKey];
-  const urlObj = new URL(tab.url);
+  const urlObj = new URL(currentTab.url);
   const domain = getRootDomain(urlObj.hostname);
 
   let param;
   if (toolKey === 'webcheck') {
-    param = tab.url;
-  } else if (toolKey === 'subdomains') {
-    param = domain; // Dominio raíz
+    param = currentTab.url;
+  } else if (toolKey === 'subdomains' || toolKey === 'securitytrails') {
+    param = domain; // Dominio raíz (apex domain)
   } else {
     param = urlObj.hostname; // Subdominio completo para Whois y Hosting
   }
 
   const targetUrl = tool.getUrl(param);
 
-  // Buscar pestaña existente por prefijo de URL
+  // Buscar pestaña existente por prefijo u origen
   const existingTab = await findToolTab(tool);
 
   if (existingTab) {
-    // Pestaña ya existe: solo actualiza la URL
-    chrome.tabs.update(existingTab.id, { url: targetUrl, active: false });
+    // Pestaña ya existe: actualiza la URL y la mueve en orden si se solicita
+    const updateOptions = { url: targetUrl, active: false };
+    await chrome.tabs.update(existingTab.id, updateOptions);
+    if (typeof targetIndex === 'number' && existingTab.windowId === currentTab.windowId) {
+      await chrome.tabs.move(existingTab.id, { index: targetIndex });
+    }
   } else {
-    // Nueva pestaña: abre directamente la URL de la herramienta
-    await chrome.tabs.create({ url: targetUrl, active: false });
+    // Nueva pestaña: se crea en la posición especificada al lado de la pestaña actual
+    const createOptions = { url: targetUrl, active: false };
+    if (typeof targetIndex === 'number' && currentTab.windowId !== undefined) {
+      createOptions.index = targetIndex;
+      createOptions.windowId = currentTab.windowId;
+    }
+    await chrome.tabs.create(createOptions);
   }
 }
 
 // ── Listeners de clic ────────────────────────────────────────────────────────
 
-// Clic izquierdo: abre Whois, Hosting y Subdominios
+// Clic izquierdo: abre Whois, Hosting, Subdominios y SecurityTrails ordenadas al lado de la pestaña activa
 chrome.action.onClicked.addListener(async (tab) => {
-  await processTab('whois', tab);
-  await processTab('hosting', tab);
-  await processTab('subdomains', tab);
+  const baseIndex = tab.index + 1;
+  const toolKeys = ['whois', 'hosting', 'subdomains', 'securitytrails'];
+  
+  for (let i = 0; i < toolKeys.length; i++) {
+    await processTab(toolKeys[i], tab, baseIndex + i);
+  }
 });
 
 // Clic derecho (menú contextual)
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === tools.whois.id)      processTab('whois', tab);
-  if (info.menuItemId === tools.hosting.id)    processTab('hosting', tab);
-  if (info.menuItemId === tools.subdomains.id) processTab('subdomains', tab);
-  if (info.menuItemId === tools.webcheck.id)   processTab('webcheck', tab);
+  const targetIndex = tab.index + 1;
+  if (info.menuItemId === tools.whois.id)          processTab('whois', tab, targetIndex);
+  if (info.menuItemId === tools.hosting.id)        processTab('hosting', tab, targetIndex);
+  if (info.menuItemId === tools.subdomains.id)     processTab('subdomains', tab, targetIndex);
+  if (info.menuItemId === tools.securitytrails.id) processTab('securitytrails', tab, targetIndex);
+  if (info.menuItemId === tools.webcheck.id)       processTab('webcheck', tab, targetIndex);
 });
