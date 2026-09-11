@@ -130,9 +130,10 @@ async function processTab(toolKey, currentTab, targetIndex) {
   const existingTab = await findToolTab(tool);
 
   if (existingTab) {
-    // Pestaña ya existe: actualiza la URL y la mueve en orden si se solicita
-    const updateOptions = { url: targetUrl, active: false };
-    await chrome.tabs.update(existingTab.id, updateOptions);
+    // Pestaña ya existe: solo recarga/actualiza la URL si es distinta para evitar recargas innecesarias
+    if (existingTab.url !== targetUrl) {
+      await chrome.tabs.update(existingTab.id, { url: targetUrl, active: false });
+    }
     if (typeof targetIndex === 'number' && existingTab.windowId === currentTab.windowId) {
       await chrome.tabs.move(existingTab.id, { index: targetIndex });
     }
