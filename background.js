@@ -1,3 +1,5 @@
+importScripts('domain-utils.js');
+
 const tools = {
   whois: {
     id: "open-whois",
@@ -36,47 +38,21 @@ const tools = {
   }
 };
 
-function getRootDomain(hostname) {
-  const parts = hostname.split('.');
-  if (parts.length <= 2) return hostname;
-
-  // List of common second-level domains for ccTLDs
-  const ccTLDs = new Set([
-    'co', 'uk', 'mx', 'ar', 'br', 've', 'pe', 'cl', 'ec', 'bo', 'py', 'uy',
-    'gt', 'sv', 'hn', 'ni', 'cr', 'pa', 'do', 'cu', 'es', 'fr', 'us', 'ca',
-    'jp', 'cn', 'ru', 'de', 'it', 'nl', 'se', 'no', 'dk', 'fi', 'pt', 'gr',
-    'ch', 'at', 'pl', 'hu', 'cz', 'ro', 'bg', 'hr', 'si', 'sk', 'lt', 'lv',
-    'ee', 'is', 'ie', 'nz', 'za', 'kr', 'tw', 'hk', 'sg', 'my', 'th', 'id',
-    'ph', 'vn', 'in', 'pk', 'bd', 'lk', 'np', 'il', 'ae', 'sa', 'eg', 'ma',
-    'dz', 'tn', 'ly', 'ke', 'ng', 'gh', 'tz', 'ug', 'zm', 'zw', 'mu'
-  ]);
-
-  const slds = new Set([
-    'com', 'co', 'edu', 'ac', 'org', 'or', 'gob', 'gov', 'net', 'ne', 'mil', 'nom', 'me', 'web', 'info'
-  ]);
-
-  const last = parts[parts.length - 1];
-  const secondLast = parts[parts.length - 2];
-
-  // If it's a ccTLD and a common SLD, it's a 3-part domain (e.g., example.edu.co)
-  if (ccTLDs.has(last) && slds.has(secondLast)) {
-    return parts.slice(-3).join('.');
-  }
-
-  // Otherwise, it's a 2-part domain (e.g., example.com)
-  return parts.slice(-2).join('.');
-}
+const ALL_TOOL_KEYS = ['whois', 'hosting', 'subdomains', 'securitytrails', 'webcheck'];
 
 // ── Menú contextual ──────────────────────────────────────────────────────────
 // Usamos removeAll cada vez que el service worker arranca para evitar
 // que los ítems se dupliquen/tripliquen cuando el worker se reinicia.
 function buildContextMenus() {
   chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: "open-dashboard",      title: "Abrir panel HostHunter",       contexts: ["action"] });
+    chrome.contextMenus.create({ id: "open-grouped-window", title: "Abrir todas en una ventana",    contexts: ["action"] });
+    chrome.contextMenus.create({ id: "sep-1", type: "separator",                                  contexts: ["action"] });
     chrome.contextMenus.create({ id: tools.whois.id,          title: tools.whois.title,          contexts: ["action"] });
     chrome.contextMenus.create({ id: tools.hosting.id,        title: tools.hosting.title,        contexts: ["action"] });
     chrome.contextMenus.create({ id: tools.subdomains.id,     title: tools.subdomains.title,     contexts: ["action"] });
     chrome.contextMenus.create({ id: tools.securitytrails.id, title: tools.securitytrails.title, contexts: ["action"] });
-    chrome.contextMenus.create({ id: "sep", type: "separator",                                contexts: ["action"] });
+    chrome.contextMenus.create({ id: "sep-2", type: "separator",                                  contexts: ["action"] });
     chrome.contextMenus.create({ id: tools.webcheck.id,       title: tools.webcheck.title,       contexts: ["action"] });
   });
 }
@@ -108,23 +84,24 @@ async function findToolTab(tool) {
   }) || null;
 }
 
+/**
+ * Calcula el valor que cada herramienta espera recibir:
+ * - webcheck: URL completa
+ * - subdomains / securitytrails: dominio raíz
+ * - whois / hosting: hostname completo (subdominio incluido)
+ */
+function getQueryParam(toolKey, urlObj) {
+  if (toolKey === 'webcheck') return urlObj.href;
+  if (toolKey === 'subdomains' || toolKey === 'securitytrails') return getRootDomain(urlObj.hostname);
+  return urlObj.hostname;
+}
+
 async function processTab(toolKey, currentTab, targetIndex) {
   if (!currentTab.url || !currentTab.url.startsWith('http')) return;
 
   const tool = tools[toolKey];
   const urlObj = new URL(currentTab.url);
-  const domain = getRootDomain(urlObj.hostname);
-
-  let param;
-  if (toolKey === 'webcheck') {
-    param = currentTab.url;
-  } else if (toolKey === 'subdomains' || toolKey === 'securitytrails') {
-    param = domain; // Dominio raíz (apex domain)
-  } else {
-    param = urlObj.hostname; // Subdominio completo para Whois y Hosting
-  }
-
-  const targetUrl = tool.getUrl(param);
+  const targetUrl = tool.getUrl(getQueryParam(toolKey, urlObj));
 
   // Buscar pestaña existente por prefijo u origen
   const existingTab = await findToolTab(tool);
@@ -148,20 +125,60 @@ async function processTab(toolKey, currentTab, targetIndex) {
   }
 }
 
+// ── Panel unificado ─────────────────────────────────────────────────────────
+
+const DASHBOARD_PATH = 'dashboard.html';
+
+/**
+ * Abre (o reutiliza) una única pestaña con el panel HostHunter,
+ * pasando el dominio actual como parámetro.
+ */
+async function openDashboard(tab) {
+  const dashboardBase = chrome.runtime.getURL(DASHBOARD_PATH);
+  const target = tab && tab.url && tab.url.startsWith('http') ? tab.url : '';
+  const url = `${dashboardBase}?target=${encodeURIComponent(target)}`;
+
+  const allTabs = await chrome.tabs.query({});
+  const existing = allTabs.find(t => t.url && t.url.startsWith(dashboardBase));
+
+  if (existing) {
+    await chrome.tabs.update(existing.id, { url, active: true });
+    await chrome.windows.update(existing.windowId, { focused: true });
+  } else {
+    await chrome.tabs.create({ url, index: tab ? tab.index + 1 : undefined });
+  }
+}
+
+/**
+ * Abre todas las fuentes en UNA sola ventana y las agrupa como pestañas.
+ * Útil cuando los sitios no permiten incrustarse en el panel.
+ */
+async function openGroupedWindow(tab, toolKeys = ALL_TOOL_KEYS) {
+  if (!tab || !tab.url || !tab.url.startsWith('http')) return;
+
+  const urlObj = new URL(tab.url);
+  const urls = toolKeys.map(key => tools[key].getUrl(getQueryParam(key, urlObj)));
+
+  const win = await chrome.windows.create({ url: urls, focused: true });
+  const tabIds = (win.tabs || []).map(t => t.id).filter(id => typeof id === 'number');
+  if (!tabIds.length) return;
+
+  const groupId = await chrome.tabs.group({ tabIds, createProperties: { windowId: win.id } });
+  await chrome.tabGroups.update(groupId, { title: 'HostHunter', color: 'blue' });
+}
+
 // ── Listeners de clic ────────────────────────────────────────────────────────
 
-// Clic izquierdo: abre Whois, Hosting, Subdominios y SecurityTrails ordenadas al lado de la pestaña activa
-chrome.action.onClicked.addListener(async (tab) => {
-  const baseIndex = tab.index + 1;
-  const toolKeys = ['whois', 'hosting', 'subdomains', 'securitytrails'];
-  
-  for (let i = 0; i < toolKeys.length; i++) {
-    await processTab(toolKeys[i], tab, baseIndex + i);
-  }
+// Clic izquierdo: abre el panel unificado con todas las fuentes para la pestaña activa
+chrome.action.onClicked.addListener((tab) => {
+  openDashboard(tab);
 });
 
 // Clic derecho (menú contextual)
 chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === 'open-dashboard')      return openDashboard(tab);
+  if (info.menuItemId === 'open-grouped-window') return openGroupedWindow(tab);
+
   const targetIndex = tab.index + 1;
   if (info.menuItemId === tools.whois.id)          processTab('whois', tab, targetIndex);
   if (info.menuItemId === tools.hosting.id)        processTab('hosting', tab, targetIndex);

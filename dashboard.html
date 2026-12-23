@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HostHunter · Panel unificado</title>
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon148.png" alt="HostHunter" />
+      <div class="brand-text">
+        <h1>HostHunter</h1>
+        <p>Reconocimiento unificado de dominios</p>
+      </div>
+    </div>
+
+    <form id="target-form" class="target-form" autocomplete="off">
+      <input id="target-input" type="text" placeholder="Dominio o URL (ej. example.com)" spellcheck="false" />
+      <button type="submit" class="primary">Analizar</button>
+    </form>
+
+    <button id="open-window" type="button" class="ghost" title="Abre las fuentes seleccionadas en una sola ventana con pestañas agrupadas">
+      Ventana agrupada
+    </button>
+  </header>
+
+  <div class="toolbar">
+    <div id="source-chips" class="chips" role="group" aria-label="Fuentes"></div>
+    <div class="layout-switch" role="group" aria-label="Distribución">
+      <button type="button" data-layout="single">Una a la vez</button>
+      <button type="button" data-layout="split">Vista dividida</button>
+    </div>
+  </div>
+
+  <nav id="single-tabs" class="single-tabs" aria-label="Fuente activa"></nav>
+
+  <main id="panels" class="panels"></main>
+
+  <section id="empty-state" class="empty-state">
+    <img src="icon148.png" alt="" />
+    <h2>¿Qué dominio quieres investigar?</h2>
+    <p>
+      Escribe un dominio o pega una URL arriba. HostHunter reunirá Whois, Hosting,
+      Subdominios, SecurityTrails y Web-Check en este panel, y podrás ver cada fuente por separado.
+    </p>
+  </section>
+
+  <script src="domain-utils.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>
