@@ -41,19 +41,41 @@ const tools = {
 const ALL_TOOL_KEYS = ['whois', 'hosting', 'subdomains', 'securitytrails', 'webcheck'];
 
 // ── Menú contextual ──────────────────────────────────────────────────────────
-// Usamos removeAll cada vez que el service worker arranca para evitar
-// que los ítems se dupliquen/tripliquen cuando el worker se reinicia.
+// El menú se reconstruye al instalar, al arrancar Chrome y al reactivarse el
+// service worker. Como removeAll es asíncrono, dos llamadas seguidas podrían
+// solaparse y crear ítems duplicados (runtime.lastError). Con este bloqueo nos
+// aseguramos de que solo haya una reconstrucción en curso a la vez.
+let menuBuildInFlight = false;
+
 function buildContextMenus() {
+  if (menuBuildInFlight) return;
+  menuBuildInFlight = true;
+
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: "open-dashboard",      title: "Abrir panel HostHunter",       contexts: ["action"] });
-    chrome.contextMenus.create({ id: "open-grouped-window", title: "Abrir todas en una ventana",    contexts: ["action"] });
-    chrome.contextMenus.create({ id: "sep-1", type: "separator",                                  contexts: ["action"] });
-    chrome.contextMenus.create({ id: tools.whois.id,          title: tools.whois.title,          contexts: ["action"] });
-    chrome.contextMenus.create({ id: tools.hosting.id,        title: tools.hosting.title,        contexts: ["action"] });
-    chrome.contextMenus.create({ id: tools.subdomains.id,     title: tools.subdomains.title,     contexts: ["action"] });
-    chrome.contextMenus.create({ id: tools.securitytrails.id, title: tools.securitytrails.title, contexts: ["action"] });
-    chrome.contextMenus.create({ id: "sep-2", type: "separator",                                  contexts: ["action"] });
-    chrome.contextMenus.create({ id: tools.webcheck.id,       title: tools.webcheck.title,       contexts: ["action"] });
+    const items = [
+      { id: "open-dashboard",      title: "Abrir panel HostHunter",    contexts: ["action"] },
+      { id: "open-grouped-window", title: "Abrir todas en una ventana", contexts: ["action"] },
+      { id: "sep-1", type: "separator",                                contexts: ["action"] },
+      { id: tools.whois.id,          title: tools.whois.title,          contexts: ["action"] },
+      { id: tools.hosting.id,        title: tools.hosting.title,        contexts: ["action"] },
+      { id: tools.subdomains.id,     title: tools.subdomains.title,     contexts: ["action"] },
+      { id: tools.securitytrails.id, title: tools.securitytrails.title, contexts: ["action"] },
+      { id: "sep-2", type: "separator",                                contexts: ["action"] },
+      { id: tools.webcheck.id,       title: tools.webcheck.title,       contexts: ["action"] }
+    ];
+
+    let remaining = items.length;
+    const done = () => {
+      remaining -= 1;
+      if (remaining <= 0) menuBuildInFlight = false;
+    };
+
+    items.forEach(item => {
+      chrome.contextMenus.create(item, () => {
+        void chrome.runtime.lastError; // Ignora duplicados residuales de versiones anteriores
+        done();
+      });
+    });
   });
 }
 
