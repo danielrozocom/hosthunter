@@ -61,6 +61,20 @@ Al ser una extensión personalizada, se instala en **Modo Desarrollador**:
 
 ---
 
+## 🔄 Actualizar la extensión
+
+### Opción rápida (script + un clic)
+1. Doble clic en `actualizar.bat`: hace `git pull` desde GitHub y abre `chrome://extensions`.
+2. Pulsa la flecha de recargar en la tarjeta de HostHunter (o el botón **Recargar extensión** del panel).
+
+### ¿Autoactualización real desde GitHub?
+Chrome **no** permite autoactualizar una extensión cargada como "descomprimida" (modo desarrollador). Las alternativas reales son:
+
+- **Chrome Web Store** (incluso como "no listada"): Chrome la actualiza sola, pero la actualización pasa por revisión de Google y no sale directamente de GitHub.
+- **Auto-hospedarla** con `update_url` y un `.crx` firmado: en Windows/macOS requiere políticas empresariales, así que no es viable para uso personal.
+
+---
+
 ## 📄 Licencia
 
 Este proyecto se distribuye bajo la licencia MIT. Siente libre de contribuir o adaptarlo a tus necesidades.

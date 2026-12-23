@@ -86,7 +86,8 @@ const els = {
   panels: document.getElementById('panels'),
   empty: document.getElementById('empty-state'),
   layoutButtons: Array.from(document.querySelectorAll('[data-layout]')),
-  openWindow: document.getElementById('open-window')
+  openWindow: document.getElementById('open-window'),
+  reloadExtension: document.getElementById('reload-extension')
 };
 
 // key -> { section, frame?, link, host, body? }
@@ -663,4 +664,9 @@ async function openGroupedWindow() {
   });
 
   els.openWindow.addEventListener('click', openGroupedWindow);
+
+  // Recarga la extensión desde el disco (útil después de un git pull)
+  els.reloadExtension.addEventListener('click', () => {
+    chrome.runtime.reload();
+  });
 })();
