@@ -697,9 +697,15 @@ function fillCell(dd, value) {
     return;
   }
   const text = value == null || value === '' ? '—' : value;
-  if (value && typeof value === 'object' && value.logo) {
-    const wrap = document.createElement('span');
-    wrap.className = 'provider-cell';
+  if (value && typeof value === 'object' && (value.logo || value.href)) {
+    const wrap = document.createElement(value.href ? 'a' : 'span');
+    wrap.className = value.href ? 'provider-cell provider-link' : 'provider-cell';
+    if (value.href) {
+      wrap.href = value.href;
+      wrap.target = '_blank';
+      wrap.rel = 'noopener';
+      wrap.title = `Abrir ${value.href}`;
+    }
     const img = document.createElement('img');
     img.className = 'provider-logo';
     img.src = value.logo;
@@ -724,9 +730,10 @@ function fillCell(dd, value) {
   }
 }
 
-function providerCell(text, domain) {
-  const logo = providerLogoUrl(domain || providerDomainFor(text));
-  return logo ? { logo, text } : text;
+function providerCell(text, domain, href) {
+  const resolved = domain || providerDomainFor(text);
+  const logo = providerLogoUrl(resolved);
+  return (logo || href) ? { logo, text, href } : text;
 }
 
 function createCard(title, rows) {
@@ -902,7 +909,11 @@ function renderSummary(panel, data) {
     domainRows.push(['Dominio', rdap.handle]);
     const registrar = rdap.registrar || 'No informado';
     const registrarDomain = providerDomainFor(registrar) || domainFromEmail(rdap.emails[0]);
-    domainRows.push(['Registrador', providerCell(registrar, registrarDomain)]);
+    domainRows.push(['Registrador', providerCell(
+      registrar,
+      registrarDomain,
+      registrarDomain ? `https://${registrarDomain}/` : ''
+    )]);
     domainRows.push(['Creado', formatDate(rdap.created)]);
     domainRows.push(['Expira', formatDate(rdap.expires)]);
     domainRows.push(['Actualizado', formatDate(rdap.updated)]);
@@ -920,7 +931,7 @@ function renderSummary(panel, data) {
       if (label.toLowerCase() === 'domain') return;
       const translated = translateWhoisLabel(label);
       const display = translated === 'Registrador'
-        ? providerCell(value)
+        ? providerCell(value, providerDomainFor(value), providerDomainFor(value) ? `https://${providerDomainFor(value)}/` : '')
         : translated === 'Estado'
           ? statusChipRow(value.split('\n').map(s => s.trim()).filter(Boolean))
           : value;
@@ -963,7 +974,7 @@ function renderSummary(panel, data) {
   // Certificados y Subdominios comparten la misma consulta de certificados
   appendCertificatesCard(grid, root, certsPromise, hostingInfo && hostingInfo.issuer);
   appendSubdomainsCard(grid, root, certsPromise, st && st.subdomains);
-  appendHistoryCard(grid, st && st.history, root, st);
+  appendHistoryCard(grid, st && st.history, root, st, ips);
 
 
 
@@ -1002,13 +1013,21 @@ async function loadSecurityTrails(root) {
   return { subdomains, history };
 }
 
-function appendHistoryCard(grid, history, root, st) {
+function formatShortDate(value) {
+  const date = toCalendarDate(value);
+  return date
+    ? `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`
+    : String(value || '—');
+}
+
+function appendHistoryCard(grid, history, root, st, currentIps = []) {
   const card = document.createElement('article');
   card.className = 'summary-card full-width';
   card.dataset.card = 'history';
 
   const items = history && Array.isArray(history.items) ? history.items : [];
   const hasStSubdomains = Boolean(st && st.subdomains && st.subdomains.items && st.subdomains.items.length);
+  const liveIps = new Set(currentIps.map(ip => String(ip).toLowerCase()));
 
   const heading = document.createElement('h3');
   heading.innerHTML = `${window.HH_ICONS('history', 'icon')}Historial de hosts · ${root}<span class="sd-mini-count"></span>`;
@@ -1026,26 +1045,62 @@ function appendHistoryCard(grid, history, root, st) {
     return;
   }
 
-  const list = document.createElement('ul');
-  list.className = 'sd-list';
-
   // Ordenar por última fecha vista (ISO) de más reciente a más antiguo
   const sorted = [...items].sort((a, b) => (b.lastSeen || '').localeCompare(a.lastSeen || ''));
+  const isCurrent = (entry, index) => index === 0
+    || (entry.ips || []).some(ip => liveIps.has(String(ip).toLowerCase()));
+  const currentCount = sorted.filter(isCurrent).length;
+  if (currentCount) {
+    const mini = heading.querySelector('.sd-mini-count');
+    mini.textContent = `${currentCount} vigente${currentCount === 1 ? '' : 's'} · ${sorted.length} registros`;
+  }
 
-  sorted.slice(0, 12).forEach(entry => {
-    const li = document.createElement('li');
-    li.className = 'sd-item';
-    li.innerHTML = '<span class="sd-dot"></span><span class="sd-name"></span><span class="sd-ip"></span><span class="sd-date"></span><span class="sd-badge"></span>';
-    li.querySelector('.sd-name').textContent = root;
-    li.querySelector('.sd-ip').textContent = entry.ips.join(' · ');
-    li.querySelector('.sd-date').textContent = [
-      entry.firstSeen && `Alta: ${formatDate(entry.firstSeen)}`,
-      entry.lastSeen && `Última: ${formatDate(entry.lastSeen)}`
-    ].filter(Boolean).join('  ·  ');
-    li.querySelector('.sd-badge').textContent = entry.org || '';
-    list.appendChild(li);
-  });
+  const list = document.createElement('ul');
+  list.className = 'sd-list';
+  const DEFAULT_ROWS = 5;
+  let expanded = false;
+
+  const render = () => {
+    list.innerHTML = '';
+    sorted.slice(0, expanded ? sorted.length : DEFAULT_ROWS).forEach((entry, index) => {
+      const ips = entry.ips || [];
+      const active = isCurrent(entry, index);
+      const li = document.createElement('li');
+      li.className = `sd-item hist-item${active ? ' is-live' : ''}`;
+      li.innerHTML = '<span class="sd-dot"></span><span class="sd-name sd-ips"></span><span class="sd-badge"></span><span class="sd-date"></span>';
+      li.querySelector('.sd-name').textContent = ips.join(' · ') || '—';
+      li.querySelector('.sd-badge').textContent = active ? 'Vigente' : '';
+      li.querySelector('.sd-date').textContent = entry.lastSeen ? formatShortDate(entry.lastSeen) : '—';
+      li.title = [
+        entry.org && `Organización: ${entry.org}`,
+        entry.firstSeen && `Alta: ${formatShortDate(entry.firstSeen)}`,
+        entry.lastSeen && `Última vez: ${formatShortDate(entry.lastSeen)}`
+      ].filter(Boolean).join('\n');
+      list.appendChild(li);
+    });
+  };
+  render();
   card.appendChild(list);
+
+  if (sorted.length > DEFAULT_ROWS) {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'sd-more';
+    const updateLabel = () => {
+      toggle.textContent = expanded
+        ? 'Mostrar menos'
+        : `Mostrar todos (${sorted.length})`;
+      toggle.setAttribute('aria-expanded', String(expanded));
+    };
+    toggle.addEventListener('click', () => {
+      expanded = !expanded;
+      render();
+      updateLabel();
+    });
+    updateLabel();
+    card.appendChild(toggle);
+  }
+
   grid.appendChild(card);
 }
 
@@ -1643,7 +1698,8 @@ async function openGroupedWindow() {
       if (!grid.isConnected) return;
       const certs = lastSummaryData && lastSummaryData.root === root ? lastSummaryData.certsPromise : null;
       appendSubdomainsCard(grid, root, certs, st && st.subdomains);
-      appendHistoryCard(grid, st && st.history, root, st);
+      appendHistoryCard(grid, st && st.history, root, st,
+        lastSummaryData && lastSummaryData.root === root ? lastSummaryData.ips : []);
     });
   });
 })();
