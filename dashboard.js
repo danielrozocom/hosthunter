@@ -1016,7 +1016,7 @@ async function loadSecurityTrails(root) {
 function formatShortDate(value) {
   const date = toCalendarDate(value);
   return date
-    ? `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`
+    ? `${String(date.getDate()).padStart(2, '0')}/${MONTHS_SHORT_ES[date.getMonth()]}/${date.getFullYear()}`
     : String(value || '—');
 }
 
@@ -1071,11 +1071,7 @@ function appendHistoryCard(grid, history, root, st, currentIps = []) {
       li.querySelector('.sd-name').textContent = ips.join(' · ') || '—';
       li.querySelector('.sd-badge').textContent = active ? 'Vigente' : '';
       li.querySelector('.sd-date').textContent = entry.lastSeen ? formatShortDate(entry.lastSeen) : '—';
-      li.title = [
-        entry.org && `Organización: ${entry.org}`,
-        entry.firstSeen && `Alta: ${formatShortDate(entry.firstSeen)}`,
-        entry.lastSeen && `Última vez: ${formatShortDate(entry.lastSeen)}`
-      ].filter(Boolean).join('\n');
+      li.title = entry.org || '';
       list.appendChild(li);
     });
   };
