@@ -121,10 +121,10 @@ function saveTarget(href) {
   }
 }
 
-/** Muestra el panel en la barra de direcciones como /<dominio>, sin ?target= ni dashboard.html */
+/** Muestra el dominio como ruta conservando dashboard.html: dashboard.html#/<dominio> */
 function setCleanRoute(url) {
   try {
-    const route = `${location.origin}/${encodeURIComponent(getRootDomain(url.hostname))}`;
+    const route = `${location.pathname}#/${encodeURIComponent(getRootDomain(url.hostname))}`;
     if (location.href !== route) history.replaceState(null, '', route);
   } catch (e) {
     // Si no se puede reescribir, se conserva la URL con ?target=
@@ -963,7 +963,7 @@ function renderSummary(panel, data) {
   // Certificados y Subdominios comparten la misma consulta de certificados
   appendCertificatesCard(grid, root, certsPromise, hostingInfo && hostingInfo.issuer);
   appendSubdomainsCard(grid, root, certsPromise, st && st.subdomains);
-  if (st && st.history) appendHistoryCard(grid, st.history, root);
+  appendHistoryCard(grid, st && st.history, root, st);
 
 
 
@@ -1002,20 +1002,35 @@ async function loadSecurityTrails(root) {
   return { subdomains, history };
 }
 
-function appendHistoryCard(grid, history, root) {
+function appendHistoryCard(grid, history, root, st) {
   const card = document.createElement('article');
   card.className = 'summary-card full-width';
   card.dataset.card = 'history';
 
+  const items = history && Array.isArray(history.items) ? history.items : [];
+  const hasStSubdomains = Boolean(st && st.subdomains && st.subdomains.items && st.subdomains.items.length);
+
   const heading = document.createElement('h3');
-  heading.innerHTML = `${window.HH_ICONS('history', 'icon')}Historial de hosts · ${root}<span class="sd-mini-count">${history.items.length} registros</span>`;
+  heading.innerHTML = `${window.HH_ICONS('history', 'icon')}Historial de hosts · ${root}<span class="sd-mini-count"></span>`;
+  heading.querySelector('.sd-mini-count').textContent = items.length ? `${items.length} registros` : 'Sin datos';
   card.appendChild(heading);
+
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'sd-empty';
+    empty.textContent = hasStSubdomains
+      ? `SecurityTrails no arrojó historial de registros A para ${root}.`
+      : `SecurityTrails no arrojó datos para ${root} (sin subdominios ni historial A). Puede no tener registros publicados o estar protegido por Cloudflare.`;
+    card.appendChild(empty);
+    grid.appendChild(card);
+    return;
+  }
 
   const list = document.createElement('ul');
   list.className = 'sd-list';
 
   // Ordenar por última fecha vista (ISO) de más reciente a más antiguo
-  const sorted = [...history.items].sort((a, b) => (b.lastSeen || '').localeCompare(a.lastSeen || ''));
+  const sorted = [...items].sort((a, b) => (b.lastSeen || '').localeCompare(a.lastSeen || ''));
 
   sorted.slice(0, 12).forEach(entry => {
     const li = document.createElement('li');
@@ -1564,10 +1579,14 @@ async function openGroupedWindow() {
   createSummaryPanel();
 
   const fromQuery = new URLSearchParams(location.search).get('target');
-  const fromPath = location.pathname !== '/dashboard.html' && location.pathname !== '/'
-    ? decodeURIComponent(location.pathname.slice(1))
+  const fromHash = location.hash.startsWith('#/')
+    ? decodeURIComponent(location.hash.slice(2))
     : '';
-  const initial = normalizeTarget(fromQuery || fromPath || loadSavedTarget() || '');
+  const savedUrl = normalizeTarget(loadSavedTarget() || '');
+  // Al recargar #/<dominio>, recupera la URL completa guardada si coincide con la ruta
+  const initial = normalizeTarget(fromQuery || '')
+    || (fromHash && savedUrl && getRootDomain(savedUrl.hostname) === fromHash ? savedUrl : null)
+    || normalizeTarget(fromHash || (savedUrl && savedUrl.href) || '');
   if (initial) {
     state.target = initial;
     els.input.value = initial.href;
@@ -1624,7 +1643,7 @@ async function openGroupedWindow() {
       if (!grid.isConnected) return;
       const certs = lastSummaryData && lastSummaryData.root === root ? lastSummaryData.certsPromise : null;
       appendSubdomainsCard(grid, root, certs, st && st.subdomains);
-      if (st && st.history) appendHistoryCard(grid, st.history, root);
+      appendHistoryCard(grid, st && st.history, root, st);
     });
   });
 })();
