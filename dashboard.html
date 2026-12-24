@@ -24,22 +24,24 @@
       <button type="submit" class="primary" data-icon="search">Analizar</button>
     </form>
 
-    <button id="open-window" type="button" class="ghost" title="Abre todas las fuentes en una sola ventana con pestañas agrupadas" data-icon="window">
-      Ventana agrupada
-    </button>
+    <div class="topbar-actions">
+      <button id="open-window" type="button" class="ghost" title="Abre todas las fuentes en una sola ventana con pestañas agrupadas" data-icon="window">
+        Ventana agrupada
+      </button>
 
-    <button id="reload-extension" type="button" class="ghost" title="Aplica los cambios descargados (git pull) recargando la extensión desde el disco" data-icon="refresh">
-      Recargar extensión
-    </button>
+      <button id="reload-extension" type="button" class="ghost util" title="Aplica los cambios descargados (git pull) recargando la extensión desde el disco" aria-label="Recargar extensión" data-icon="refresh">
+        <span class="btn-label">Recargar extensión</span>
+      </button>
 
-    <button id="toggle-theme" type="button" class="ghost" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar tema" data-icon="sun">
-      Claro
-    </button>
+      <button id="toggle-theme" type="button" class="ghost util" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar tema" data-icon="sun">
+        <span class="btn-label">Claro</span>
+      </button>
+    </div>
   </header>
 
-  <nav id="single-tabs" class="single-tabs" aria-label="Fuentes externas"></nav>
+  <nav id="single-tabs" class="single-tabs" role="tablist" aria-label="Fuentes de información"></nav>
 
-  <main id="panels" class="panels"></main>
+  <main id="panels" class="panels" role="tabpanel" aria-label="Resumen del dominio"></main>
 
   <section id="empty-state" class="empty-state">
     <div class="empty-icon" data-icon="searchCheck"></div>

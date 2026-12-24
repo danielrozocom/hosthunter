@@ -94,7 +94,7 @@ function applyTheme(next) {
   theme = next === 'light' ? 'light' : 'dark';
   document.documentElement.dataset.theme = theme;
   const isDark = theme === 'dark';
-  els.toggleTheme.innerHTML = `${window.HH_ICONS(isDark ? 'sun' : 'moon', 'icon')}${isDark ? 'Claro' : 'Oscuro'}`;
+  els.toggleTheme.innerHTML = `${window.HH_ICONS(isDark ? 'sun' : 'moon', 'icon')}<span class="btn-label">${isDark ? 'Claro' : 'Oscuro'}</span>`;
   els.toggleTheme.title = isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro';
   try {
     localStorage.setItem(STORAGE_KEY_THEME, theme);
@@ -146,12 +146,16 @@ function renderTabs() {
     button.type = 'button';
     button.className = 'tab';
     button.dataset.key = source.key;
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', 'panels');
     button.title = source.kind === 'summary'
       ? 'Ver el resumen centralizado'
       : `Abrir ${source.label} en una pestaña nueva`;
     button.innerHTML = `<span class="dot" style="--dot:${COLORS[source.key]}"></span>${window.HH_ICONS(source.icon, 'icon')}${source.label}`;
 
     if (source.kind === 'external') {
+      button.setAttribute('aria-selected', 'false');
+      button.setAttribute('aria-label', `Abrir ${source.label} en una pestaña nueva`);
       button.insertAdjacentHTML('beforeend', `<span class="tab-external">${ICONS.external}</span>`);
       button.disabled = !state.target;
       button.addEventListener('click', () => {
@@ -520,6 +524,36 @@ function translateStatus(value) {
   return STATUS_ES[normalized] || value;
 }
 
+/** Prioridad visual de cada estado EPP/RDAP para que el más relevante se lea primero. */
+function statusTone(raw) {
+  const s = String(raw || '').toLowerCase().trim();
+  if (s === 'active' || s === 'ok') return 'ok';
+  if (s.includes('hold') || s === 'redemption period' || s === 'pending delete') return 'danger';
+  if (s === 'renew period' || s.startsWith('pending ')) return 'warn';
+  if (s === 'auto renew period' || s === 'add period') return 'info';
+  return 'neutral';
+}
+
+const STATUS_TONE_ORDER = { danger: 0, warn: 1, ok: 2, info: 3, neutral: 4 };
+
+/** Un chip independiente por estado, sin pegarse ni superponerse entre sí. */
+function statusChipRow(statuses) {
+  const sorted = [...statuses].sort((a, b) =>
+    (STATUS_TONE_ORDER[statusTone(a)] ?? 9) - (STATUS_TONE_ORDER[statusTone(b)] ?? 9)
+  );
+  const row = document.createElement('div');
+  row.className = 'chip-row status-chips';
+  row.setAttribute('aria-label', 'Estados del dominio');
+  sorted.forEach(raw => {
+    const chip = document.createElement('span');
+    chip.className = `chip-item status-chip tone-${statusTone(raw)}`;
+    chip.textContent = translateStatus(raw);
+    if (String(raw) !== chip.textContent) chip.title = String(raw);
+    row.appendChild(chip);
+  });
+  return row;
+}
+
 /**
  * Lee la página pública de whois.com y extrae sus filas etiqueta/valor.
  * Sirve como respaldo para TLDs sin servicio RDAP (p. ej. .co).
@@ -647,6 +681,10 @@ function domainFromEmail(email) {
 
 /** Llena un <dd> con texto, enlace o celda con logo de proveedor. */
 function fillCell(dd, value) {
+  if (value instanceof Node) {
+    dd.appendChild(value);
+    return;
+  }
   const text = value == null || value === '' ? '—' : value;
   if (value && typeof value === 'object' && value.logo) {
     const wrap = document.createElement('span');
@@ -671,6 +709,7 @@ function fillCell(dd, value) {
     dd.appendChild(a);
   } else {
     dd.textContent = text;
+    if (typeof text === 'string' && text.includes('\n')) dd.classList.add('is-multiline');
   }
 }
 
@@ -723,10 +762,91 @@ function skeletonCard(title) {
   return card;
 }
 
+/** Estados de whois.com cuando no hay RDAP (las claves conservan el original). */
+function fallbackStatuses(whoisFallback) {
+  if (!whoisFallback) return [];
+  const entry = Object.entries(whoisFallback)
+    .find(([key]) => ['status', 'domain status', 'estado'].includes(key.trim().toLowerCase()));
+  return entry ? String(entry[1]).split('\n').map(s => s.trim()).filter(Boolean) : [];
+}
+
+/** Resumen de salud del dominio, priorizado por severidad, para escaneo en un vistazo. */
+function domainHealth(rdap, whoisFallback) {
+  const raw = (rdap && rdap.statuses && rdap.statuses.length) ? rdap.statuses : fallbackStatuses(whoisFallback);
+  const normalized = raw.map(s => String(s).toLowerCase().trim());
+  const find = predicate => normalized.find(predicate);
+
+  const critical = find(s => s.includes('hold') || s.includes('redemption') || s.includes('pending delete'));
+  if (critical) {
+    return { tone: 'danger', icon: 'alertCircle', title: 'Dominio no operativo', detail: translateStatus(critical) };
+  }
+
+  const attention = find(s => s === 'renew period' || s.startsWith('pending '));
+  if (attention) {
+    return { tone: 'warn', icon: 'alertCircle', title: 'Requiere atención', detail: translateStatus(attention) };
+  }
+
+  if (rdap && rdap.expires) {
+    const expires = toCalendarDate(rdap.expires);
+    const today = toCalendarDate(new Date());
+    const days = expires ? Math.ceil((expires - today) / 86400000) : null;
+    if (days !== null && days >= 0 && days <= 30) {
+      return {
+        tone: 'warn',
+        icon: 'alertCircle',
+        title: 'Caducidad próxima',
+        detail: `Expira en ${days} ${days === 1 ? 'día' : 'días'}`
+      };
+    }
+  }
+
+  if (find(s => s === 'active' || s === 'ok')) {
+    const autoRenew = Boolean(find(s => s === 'auto renew period'));
+    return {
+      tone: 'ok',
+      icon: 'badgeCheck',
+      title: autoRenew ? 'Activo · renovación automática' : 'Activo',
+      detail: autoRenew
+        ? 'El registrador renueva el dominio automáticamente'
+        : 'Registro activo sin bloqueos críticos'
+    };
+  }
+
+  if (find(s => s === 'auto renew period')) {
+    return {
+      tone: 'info',
+      icon: 'badgeCheck',
+      title: 'Renovación automática en curso',
+      detail: 'El registro no informa un estado «active» explícito'
+    };
+  }
+
+  return null;
+}
+
+function renderHealthBanner(body, health) {
+  if (!health) return;
+  const banner = document.createElement('div');
+  banner.className = `summary-health tone-${health.tone}`;
+  banner.setAttribute('role', 'status');
+  banner.innerHTML = window.HH_ICONS(health.icon, 'icon');
+  const copy = document.createElement('div');
+  copy.className = 'summary-health-copy';
+  const title = document.createElement('strong');
+  title.textContent = health.title;
+  const detail = document.createElement('span');
+  detail.textContent = health.detail;
+  copy.append(title, detail);
+  banner.appendChild(copy);
+  body.appendChild(banner);
+}
+
 function renderSummaryLoading(panel) {
   panel.body.innerHTML = '';
   const status = document.createElement('div');
   status.className = 'summary-status loading';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
   status.textContent = 'Consultando registro, DNS, alojamiento y correo…';
   panel.body.appendChild(status);
 
@@ -752,8 +872,11 @@ function renderSummary(panel, data) {
 
   const status = document.createElement('div');
   status.className = 'summary-status';
+  status.setAttribute('aria-live', 'polite');
   status.textContent = `Información de ${root} · consultada ${new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hour12: true })}`;
   panel.body.appendChild(status);
+
+  renderHealthBanner(panel.body, domainHealth(rdap, whoisFallback));
 
   const grid = document.createElement('div');
   grid.className = 'summary-grid';
@@ -768,7 +891,7 @@ function renderSummary(panel, data) {
     domainRows.push(['Creado', formatDate(rdap.created)]);
     domainRows.push(['Expira', formatDate(rdap.expires)]);
     domainRows.push(['Actualizado', formatDate(rdap.updated)]);
-    if (rdap.statuses.length) domainRows.push(['Estado', rdap.statuses.map(translateStatus).join('\n')]);
+    if (rdap.statuses.length) domainRows.push(['Estado', statusChipRow(rdap.statuses)]);
     if (rdap.nameservers.length) domainRows.push(['Servidores DNS', rdap.nameservers.join('\n')]);
     if (rdap.emails.length) domainRows.push(['Contacto', rdap.emails.join('\n')]);
   } else if (root.toLowerCase().endsWith('.es')) {
@@ -784,7 +907,7 @@ function renderSummary(panel, data) {
       const display = translated === 'Registrador'
         ? providerCell(value)
         : translated === 'Estado'
-          ? value.split('\n').map(translateStatus).join('\n')
+          ? statusChipRow(value.split('\n').map(s => s.trim()).filter(Boolean))
           : value;
       domainRows.push([translated, display]);
     });
@@ -1145,9 +1268,9 @@ async function checkHttpStatus(host) {
   return null;
 }
 
-/** HTTP 404/410 o error de servidor => no está realmente activo. */
+/** Solo se considera vigente si hay una respuesta HTTP confirmada y no es 404/410 ni 5xx. */
 function isHttpAlive(status) {
-  return status === null || (status < 400) || status === 401 || status === 403;
+  return status !== null && status !== undefined && ((status < 400) || status === 401 || status === 403);
 }
 
 function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
@@ -1267,16 +1390,11 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
         const ip = await resolveLiveRecord(host);
         if (ip) row.ip = ip;
 
-        const alreadyValidated = knownIps.has(host) || Boolean(stByHost.get(host) && stByHost.get(host).hosting);
-        if (alreadyValidated) {
-          // Fuente pasiva ya confirma el host: no repetir petición HTTP
-          row.live = true;
-        } else {
-          // Verificación HTTP real para descartar DNS comodín con 404/5xx
-          const status = await checkHttpStatus(host);
-          row.http = status;
-          row.live = Boolean(ip) && isHttpAlive(status);
-        }
+        // Verificación HTTP real para descartar DNS comodín y hosts con 404/5xx,
+        // incluso si una fuente pasiva ya había confirmado DNS/IP (pueden estar obsoletos).
+        const status = await checkHttpStatus(host);
+        row.http = status;
+        row.live = Boolean(ip) && isHttpAlive(status);
 
         done += 1;
         if (!card.isConnected) return;
