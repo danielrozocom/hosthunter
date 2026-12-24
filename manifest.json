@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "HostHunter",
-  "version": "2.4",
+  "version": "2026.12.23",
   "action": {
     "default_icon": {
       "16": "icon16.png",
@@ -32,7 +32,13 @@
     "https://ipwho.is/*",
     "https://www.whois.com/*",
     "https://rdap.registry.co/*",
-    "https://crt.sh/*"
+    "https://crt.sh/*",
+    "https://api.certspotter.com/*",
+    "https://hosting-checker.net/*",
+    "https://api.subdomain.center/*",
+    "https://api.hackertarget.com/*",
+    "https://s2.googleusercontent.com/*",
+    "<all_urls>"
   ],
   "content_scripts": [
     {
@@ -41,8 +47,8 @@
       "run_at": "document_end"
     },
     {
-      "matches": ["*://www.dondominio.com/*"],
-      "js": ["dondominio_content.js"],
+      "matches": ["*://securitytrails.com/*"],
+      "js": ["securitytrails_content.js"],
       "run_at": "document_end"
     }
   ]

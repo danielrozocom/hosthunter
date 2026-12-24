@@ -8,28 +8,24 @@
 
 - 🖱️ **Clic Izquierdo (Panel Unificado):** Con un solo clic en el icono de la extensión mientras visitas cualquier sitio web, HostHunter abre **una sola página propia** con todas las fuentes reunidas:
   - 🔍 **Whois:** Datos del registrador y dominio ([Whois.com](https://www.whois.com)).
-  - 🟠 **DonDominio:** Consulta Whois del registrador ([DonDominio](https://www.dondominio.com/es/whois/)); se abre en pestaña porque su sitio bloquea la incrustación, pero el resultado que consultes allí se captura y aparece en el Resumen.
   - 🌐 **Hosting:** Proveedor de alojamiento web ([Hosting-Checker](https://hosting-checker.net)).
   - 📡 **Subdominios:** Búsqueda y descubrimiento de subdominios ([Digger.tools](https://digger.tools)).
   - 🛡️ **SecurityTrails:** Búsqueda por dominio raíz / apex domain ([SecurityTrails](https://securitytrails.com)).
   - 🧪 **Web-Check:** Análisis técnico completo ([web-check.xyz](https://web-check.xyz)).
 - 🧭 **Resumen centralizado:** datos clave del dominio en un solo lugar, sin salir del panel:
   - Registrador, fechas de creación/expiración, estado y contacto (RDAP y, si el TLD no tiene RDAP, lectura automática de whois.com).
-  - Alojamiento: direcciones IP, proveedor, ASN, ISP y ubicación geográfica.
+  - Alojamiento: direcciones IP, proveedor con logo, servidor (de hosting-checker.net), ASN, ISP y ubicación geográfica.
   - Correo: proveedor probable, registros MX, SPF y DMARC.
-  - DNS: registros A, AAAA, NS y TXT.
-  - Certificados: historial SSL/TLS vía crt.sh (número de certificados, emisores, último emitido, expiración y nombres/subdominios vistos), inspirado en [Domain Digger](https://github.com/wotschofsky/domain-digger).
-  - DonDominio: último Whois consultado en DonDominio para ese dominio (se captura automáticamente).
-- 🗂️ **Dos formas de verlo:**
-  - **Una a la vez:** pestañas dentro del panel para ver cada fuente individualmente.
-  - **Vista dividida:** todas las fuentes en cuadrícula al mismo tiempo.
-- 🪟 **Ventana agrupada:** si alguna fuente bloquea la incrustación (X-Frame-Options), un botón abre todas las fuentes en **una sola ventana** con las pestañas agrupadas.
-- 🖱️ **Clic Derecho (Menú de Contexto):**
-  - Abre el panel unificado o la ventana agrupada.
-  - Accede individualmente a cualquiera de las herramientas de consulta.
+  - Certificados: historial SSL/TLS vía crt.sh con respaldo en Cert Spotter (número de certificados, emisor SSL actual de hosting-checker.net, último emitido, expiración y nombres vistos), inspirado en [Domain Digger](https://github.com/wotschofsky/domain-digger).
+  - Subdominios: descubiertos vía Subdomain Center + HackerTarget (DNS pasivo) + certificados, verificados por DNS y ordenados con los **vigentes primero** (punto verde, badge e IP).
+  - **SecurityTrails automático:** al analizar un dominio, la extensión abre en segundo plano `/list/apex_domain/<dominio>` y `/domain/<dominio>/history/a`, captura los subdominios y el **Historial de hosts**, cierra esas pestañas y lo muestra en el Resumen sin intervención (con caché de 30 minutos por dominio).
+- 🗂️ **Fuentes en pestañas nuevas:** la fila de pestañas (Whois, Hosting, Subdominios, SecurityTrails, Web-Check) abre cada fuente en su propia pestaña del navegador; solo el **Resumen** se muestra dentro del panel.
+- 🪟 **Ventana agrupada:** un botón abre todas las fuentes en **una sola ventana** con las pestañas agrupadas.
+- 🌗 **Modo claro / oscuro:** botón en la barra superior que alterna el tema shadcn/ui y lo recuerda entre sesiones.
+- 🖱️ **Clic Derecho (Menú de Contexto):** una sola opción, **Abrir panel HostHunter**.
 - ⚡ **Pestañas Inteligentes:** si ya tienes el panel abierto, lo reutiliza en lugar de duplicar pestañas.
 
-> ⚠️ **Nota:** algunos sitios (por ejemplo SecurityTrails o Whois) pueden impedir que sus páginas se muestren incrustadas. En ese caso el panel muestra el aviso y ofrece el enlace `↗` para abrir la fuente en su propia pestaña. La **Ventana agrupada** es la alternativa cuando quieres tenerlas todas juntas sin ese problema.
+> ℹ️ **Dominios `.es`:** Red.es no publica RDAP ni WHOIS público (solo por IP autorizada), así que las fechas de alta/caducidad y el registrador no se pueden consultar automáticamente desde la extensión. El Resumen muestra el enlace directo al portal oficial `dominios.es` (con captcha). El resto de datos (IP/hosting, correo, DNS, subdominios y certificados) sí funcionan igual.
 
 ---
 
@@ -55,11 +51,10 @@ Al ser una extensión personalizada, se instala en **Modo Desarrollador**:
 ## 📖 Modo de Uso
 
 1. Navega a cualquier página web (por ejemplo, `https://example.com`).
-2. **Clic normal en el icono:** abre el **panel HostHunter** con el dominio actual ya cargado.
+2. **Clic normal en el icono:** abre el **panel HostHunter** con el **Resumen** del dominio actual ya cargado.
    - Escribe otro dominio o URL arriba y pulsa **Analizar** para cambiar de objetivo.
-   - Elige las fuentes que quieres ver con los botones de la barra superior.
-   - Cambia entre **Una a la vez** y **Vista dividida** según lo que necesites.
-   - Usa **Ventana agrupada** para abrir todas las fuentes seleccionadas en una sola ventana.
+   - Haz clic en **Whois**, **Hosting**, **Subdominios**, **SecurityTrails** o **Web-Check** para abrir cada fuente en una pestaña nueva.
+   - Usa **Ventana agrupada** para abrir todas las fuentes juntas en una sola ventana.
 3. **Clic derecho en el icono:** menú desplegable para abrir el panel, la ventana agrupada o herramientas individuales.
 
 ---

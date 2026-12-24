@@ -17,41 +17,41 @@
     </div>
 
     <form id="target-form" class="target-form" autocomplete="off">
-      <input id="target-input" type="text" placeholder="Dominio o URL (ej. example.com)" spellcheck="false" />
-      <button type="submit" class="primary">Analizar</button>
+      <div class="input-wrap">
+        <span class="input-icon" data-icon="globe"></span>
+        <input id="target-input" type="text" placeholder="Dominio o URL (ej. example.com)" spellcheck="false" />
+      </div>
+      <button type="submit" class="primary" data-icon="search">Analizar</button>
     </form>
 
-    <button id="open-window" type="button" class="ghost" title="Abre las fuentes seleccionadas en una sola ventana con pestañas agrupadas">
+    <button id="open-window" type="button" class="ghost" title="Abre todas las fuentes en una sola ventana con pestañas agrupadas" data-icon="window">
       Ventana agrupada
     </button>
 
-    <button id="reload-extension" type="button" class="ghost" title="Aplica los cambios descargados (git pull) recargando la extensión desde el disco">
+    <button id="reload-extension" type="button" class="ghost" title="Aplica los cambios descargados (git pull) recargando la extensión desde el disco" data-icon="refresh">
       Recargar extensión
+    </button>
+
+    <button id="toggle-theme" type="button" class="ghost" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar tema" data-icon="sun">
+      Claro
     </button>
   </header>
 
-  <div class="toolbar">
-    <div id="source-chips" class="chips" role="group" aria-label="Fuentes"></div>
-    <div class="layout-switch" role="group" aria-label="Distribución">
-      <button type="button" data-layout="single">Una a la vez</button>
-      <button type="button" data-layout="split">Vista dividida</button>
-    </div>
-  </div>
-
-  <nav id="single-tabs" class="single-tabs" aria-label="Fuente activa"></nav>
+  <nav id="single-tabs" class="single-tabs" aria-label="Fuentes externas"></nav>
 
   <main id="panels" class="panels"></main>
 
   <section id="empty-state" class="empty-state">
-    <img src="icon148.png" alt="" />
+    <div class="empty-icon" data-icon="searchCheck"></div>
     <h2>¿Qué dominio quieres investigar?</h2>
     <p>
-      Escribe un dominio o pega una URL arriba. HostHunter reunirá Whois, Hosting,
-      Subdominios, SecurityTrails y Web-Check en este panel, y podrás ver cada fuente por separado.
+      Escribe un dominio o pega una URL arriba. El Resumen reúne los datos clave del dominio,
+      y las pestañas abren cada fuente en su propia pestaña del navegador.
     </p>
   </section>
 
   <script src="domain-utils.js"></script>
+  <script src="icons.js"></script>
   <script src="dashboard.js"></script>
 </body>
 </html>
