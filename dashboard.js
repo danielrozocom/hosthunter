@@ -1242,38 +1242,53 @@ async function resolveLiveRecord(host) {
 }
 
 /**
+ * Una sola prueba HTTP(S). Devuelve el código si la respuesta final pertenece
+ * al mismo host (o su variante www), o null si falla / redirige a otro dominio.
+ */
+async function probeUrl(url, host, expected, method) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(url, {
+      method,
+      redirect: 'follow',
+      credentials: 'omit',
+      // Evita que Chrome abra el diálogo nativo de usuario/contraseña en hosts con Basic Auth
+      headers: { Authorization: 'Basic Zm9vOmJhcg==' },
+      signal: controller.signal
+    });
+    if (method === 'GET') response.body?.cancel().catch(() => {});
+    // Un salto a otro dominio (p. ej. HTTP -> sitio ajeno con 200) no prueba
+    // que este subdominio responda; solo se acepta el mismo host o su variante www.
+    const finalUrl = response.url || (response.redirected ? '' : url);
+    const finalHost = finalUrl ? new URL(finalUrl).hostname.toLowerCase() : '';
+    const sameHost = Boolean(finalHost) && (
+      finalHost === expected
+      || finalHost === `www.${expected}`
+      || expected === `www.${finalHost}`
+    );
+    return sameHost ? response.status : null;
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Comprueba si el host responde realmente por HTTP(S).
- * Devuelve el código HTTP, o null si no se pudo comprobar.
+ * Usa HEAD y, si falla o no es concluyente, repite con GET antes de darlo por caído.
+ * Devuelve el código HTTP confirmado, o null si no respondió ningún esquema.
  */
 async function checkHttpStatus(host) {
   const expected = host.toLowerCase();
   for (const scheme of ['https', 'http']) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
-    try {
-      const response = await fetch(`${scheme}://${host}/`, {
-        method: 'HEAD',
-        redirect: 'follow',
-        credentials: 'omit',
-        // Evita que Chrome abra el diálogo nativo de usuario/contraseña en hosts con Basic Auth
-        headers: { Authorization: 'Basic Zm9vOmJhcg==' },
-        signal: controller.signal
-      });
-      // Un salto a otro dominio (p. ej. HTTP -> sitio ajeno con 200) no prueba
-      // que este subdominio responda; solo se acepta el mismo host o su variante www.
-      const finalUrl = response.url || (response.redirected ? '' : `${scheme}://${host}/`);
-      const finalHost = finalUrl ? new URL(finalUrl).hostname.toLowerCase() : '';
-      const sameHost = Boolean(finalHost) && (
-        finalHost === expected
-        || finalHost === `www.${expected}`
-        || expected === `www.${finalHost}`
-      );
-      if (sameHost) return response.status;
-    } catch (e) {
-      // Probar el otro esquema
-    } finally {
-      clearTimeout(timer);
-    }
+    const url = `${scheme}://${host}/`;
+    const head = await probeUrl(url, host, expected, 'HEAD');
+    if (head !== null && isHttpAlive(head)) return head;
+    const get = await probeUrl(url, host, expected, 'GET');
+    if (get !== null) return get;
+    if (head !== null) return head;
   }
   return null;
 }
