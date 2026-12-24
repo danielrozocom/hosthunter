@@ -1246,6 +1246,7 @@ async function resolveLiveRecord(host) {
  * Devuelve el código HTTP, o null si no se pudo comprobar.
  */
 async function checkHttpStatus(host) {
+  const expected = host.toLowerCase();
   for (const scheme of ['https', 'http']) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
@@ -1258,7 +1259,16 @@ async function checkHttpStatus(host) {
         headers: { Authorization: 'Basic Zm9vOmJhcg==' },
         signal: controller.signal
       });
-      return response.status;
+      // Un salto a otro dominio (p. ej. HTTP -> sitio ajeno con 200) no prueba
+      // que este subdominio responda; solo se acepta el mismo host o su variante www.
+      const finalUrl = response.url || (response.redirected ? '' : `${scheme}://${host}/`);
+      const finalHost = finalUrl ? new URL(finalUrl).hostname.toLowerCase() : '';
+      const sameHost = Boolean(finalHost) && (
+        finalHost === expected
+        || finalHost === `www.${expected}`
+        || expected === `www.${finalHost}`
+      );
+      if (sameHost) return response.status;
     } catch (e) {
       // Probar el otro esquema
     } finally {
@@ -1328,8 +1338,16 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
       li.innerHTML = `<span class="sd-dot"></span><span class="sd-name"></span><span class="sd-ip"></span>${row.live ? '<span class="sd-badge">Vigente</span>' : ''}<a class="icon-btn" target="_blank" rel="noopener"></a>`;
       li.querySelector('.sd-name').textContent = row.host;
       const httpError = row.http !== null && row.http !== undefined && !isHttpAlive(row.http);
-      li.querySelector('.sd-ip').textContent = [row.ip, httpError ? `HTTP ${row.http}` : ''].filter(Boolean).join(' · ');
+      const unverified = !row.checked && Boolean(row.ip);
+      const detail = httpError
+        ? `HTTP ${row.http}`
+        : unverified
+          ? 'Sin verificar'
+          : (!row.live && row.ip ? 'Sin respuesta HTTP' : '');
+      li.querySelector('.sd-ip').textContent = [row.ip, detail].filter(Boolean).join(' · ');
       if (httpError) li.title = `El subdominio resuelve DNS pero responde HTTP ${row.http}`;
+      else if (unverified) li.title = 'Fuera del límite de verificación HTTP; no se cuenta como vigente';
+      else if (!row.live && row.ip) li.title = 'Resuelve DNS pero no respondió por HTTPS ni HTTP (error TLS o caído)';
       const link = li.querySelector('a');
       link.href = `https://${row.host}`;
       link.title = `Abrir ${row.host}`;
@@ -1370,13 +1388,16 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
 
     const LIMIT = 60;
     const toCheck = candidates.slice(0, LIMIT);
+    // Solo se marca «Vigente» tras verificar HTTP real; las fuentes pasivas
+    // aportan la IP, no garantizan que el sitio siga respondiendo.
     const rows = candidates.map(host => {
       const st = stByHost.get(host);
       return {
         host,
-        live: knownIps.has(host) || Boolean(st && st.hosting),
+        live: false,
         ip: knownIps.get(host) || (st && st.hosting) || '',
-        http: null
+        http: null,
+        checked: false
       };
     });
     const byHost = new Map(rows.map(r => [r.host, r]));
@@ -1390,9 +1411,10 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
         const ip = await resolveLiveRecord(host);
         if (ip) row.ip = ip;
 
-        // Verificación HTTP real para descartar DNS comodín y hosts con 404/5xx,
+        // Verificación HTTP real para descartar DNS comodín, 404/5xx y fallos TLS,
         // incluso si una fuente pasiva ya había confirmado DNS/IP (pueden estar obsoletos).
         const status = await checkHttpStatus(host);
+        row.checked = true;
         row.http = status;
         row.live = Boolean(ip) && isHttpAlive(status);
 
