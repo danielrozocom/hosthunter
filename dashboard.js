@@ -1130,6 +1130,9 @@ async function checkHttpStatus(host) {
       const response = await fetch(`${scheme}://${host}/`, {
         method: 'HEAD',
         redirect: 'follow',
+        credentials: 'omit',
+        // Evita que Chrome abra el diálogo nativo de usuario/contraseña en hosts con Basic Auth
+        headers: { Authorization: 'Basic Zm9vOmJhcg==' },
         signal: controller.signal
       });
       return response.status;
@@ -1264,10 +1267,16 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
         const ip = await resolveLiveRecord(host);
         if (ip) row.ip = ip;
 
-        // Verificación HTTP real para descartar DNS comodín con 404/5xx
-        const status = await checkHttpStatus(host);
-        row.http = status;
-        row.live = Boolean(ip) && isHttpAlive(status);
+        const alreadyValidated = knownIps.has(host) || Boolean(stByHost.get(host) && stByHost.get(host).hosting);
+        if (alreadyValidated) {
+          // Fuente pasiva ya confirma el host: no repetir petición HTTP
+          row.live = true;
+        } else {
+          // Verificación HTTP real para descartar DNS comodín con 404/5xx
+          const status = await checkHttpStatus(host);
+          row.http = status;
+          row.live = Boolean(ip) && isHttpAlive(status);
+        }
 
         done += 1;
         if (!card.isConnected) return;
