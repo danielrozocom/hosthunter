@@ -843,6 +843,7 @@ button, input { font: inherit; color: inherit; }
   color: var(--muted-foreground);
   font-size: 12.5px;
 }
+.st-open { display: inline-block; margin-top: 6px; }
 
 /* ── Estado vacío ────────────────────────────────────────────────────────── */
 

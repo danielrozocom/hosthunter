@@ -8,10 +8,39 @@
  */
 (() => {
   let lastFingerprint = '';
+  let lastStatus = '';
   let timer = null;
 
   // Normaliza "2026-12-21 (3 days)" a "2026-12-21" (ISO 8601)
   const isoDate = (value) => (String(value || '').match(/\d{4}-\d{2}-\d{2}/) || [''])[0];
+
+  function rootFromPath() {
+    const match = location.pathname.match(/\/(?:list\/apex_domain|domain)\/([^/?#]+)/i);
+    return match ? decodeURIComponent(match[1]).toLowerCase() : '';
+  }
+
+  /** Distingue login / sesión caída / bloqueo de Cloudflare de una página sin datos. */
+  function detectBlockedPage() {
+    const title = (document.title || '').toLowerCase();
+    const body = (document.body && document.body.innerText || '').slice(0, 1500).toLowerCase();
+    const path = location.pathname.toLowerCase();
+    if (path.includes('/login') || path.includes('/sign_in') || path.includes('/users/sign_in')
+      || title.includes('log in') || title.includes('sign in')
+      || body.includes('session expired') || body.includes('sign in to continue')) return 'auth';
+    if (title.includes('just a moment') || title.includes('attention required')
+      || body.includes('checking your browser') || body.includes('enable javascript and cookies')
+      || body.includes('ddos protection by cloudflare')) return 'blocked';
+    return '';
+  }
+
+  function send(message) {
+    try {
+      if (!chrome.runtime || !chrome.runtime.id) return;
+      chrome.runtime.sendMessage(message, () => { void chrome.runtime.lastError; });
+    } catch (e) {
+      // Extensión recargada: content script huérfano
+    }
+  }
 
   function parseTable() {
     const path = location.pathname;
@@ -60,19 +89,30 @@
   }
 
   function check() {
-    const result = parseTable();
-    if (!result) return;
+    const blocked = detectBlockedPage();
+    if (blocked) {
+      if (lastStatus === blocked) return;
+      lastStatus = blocked;
+      send({ type: 'SECURITYTRAILS_STATUS', status: blocked, root: rootFromPath() });
+      return;
+    }
 
+    const result = parseTable();
+    if (!result) {
+      // Página real de SecurityTrails pero sin filas: confirma "sin datos"
+      const root = rootFromPath();
+      if (root && lastStatus !== 'empty') {
+        lastStatus = 'empty';
+        send({ type: 'SECURITYTRAILS_STATUS', status: 'empty', root });
+      }
+      return;
+    }
+
+    lastStatus = '';
     const fingerprint = `${result.type}|${result.root}|${result.items.length}|${JSON.stringify(result.items[0])}`;
     if (fingerprint === lastFingerprint) return;
     lastFingerprint = fingerprint;
-
-    try {
-      if (!chrome.runtime || !chrome.runtime.id) return;
-      chrome.runtime.sendMessage(result, () => { void chrome.runtime.lastError; });
-    } catch (e) {
-      // Extensión recargada: content script huérfano
-    }
+    send(result);
   }
 
   function schedule() {

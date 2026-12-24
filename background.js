@@ -58,7 +58,8 @@ async function openDashboard(tab) {
 // ── Capturas automáticas de SecurityTrails ───────────────────────────────────
 // SecurityTrails bloquea fetch directo con Cloudflare, así que abrimos sus dos
 // páginas en pestañas de fondo: el content script lee las tablas y las cerramos.
-const autoTabs = new Set();
+// tabId -> dominio raíz que se estaba capturando en esa pestaña
+const autoTabs = new Map();
 
 chrome.tabs.onRemoved.addListener(tabId => autoTabs.delete(tabId));
 
@@ -70,7 +71,7 @@ function autoCaptureSecurityTrails(root) {
   ];
   urls.forEach(url => {
     chrome.tabs.create({ url, active: false }, tab => {
-      if (tab && tab.id !== undefined) autoTabs.add(tab.id);
+      if (tab && tab.id !== undefined) autoTabs.set(tab.id, root);
     });
   });
 }
@@ -83,6 +84,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (!message || !sender.url || !sender.url.startsWith('https://securitytrails.com/')) return;
+
+  if (message.type === 'SECURITYTRAILS_STATUS') {
+    const tabId = sender.tab && sender.tab.id;
+    const root = String(message.root || (typeof tabId === 'number' && autoTabs.get(tabId)) || '').toLowerCase();
+    if (!root || !['auth', 'blocked', 'empty'].includes(message.status)) return;
+    chrome.storage.local.set({ [`hh.st.status.${root}`]: { status: message.status, capturedAt: Date.now() } });
+    sendResponse({ ok: true });
+    return;
+  }
+
   if (message.type === 'SECURITYTRAILS_SUBDOMAINS' || message.type === 'SECURITYTRAILS_HISTORY') {
     const key = message.type === 'SECURITYTRAILS_SUBDOMAINS'
       ? `hh.st.subdomains.${String(message.root || '').toLowerCase()}`
@@ -101,6 +112,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const merged = [...byId.values()];
 
       chrome.storage.local.set({ [key]: { items: merged, capturedAt: Date.now() } }, () => {
+        // Los datos reales descartan cualquier aviso previo de sesión/sin datos
+        chrome.storage.local.remove(`hh.st.status.${String(message.root || '').toLowerCase()}`);
         // Si la pestaña la abrió la extensión, se cierra al terminar la captura
         const tabId = sender.tab && sender.tab.id;
         if (typeof tabId === 'number' && autoTabs.has(tabId)) {

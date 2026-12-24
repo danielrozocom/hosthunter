@@ -995,10 +995,13 @@ function maybeAutoCaptureSecurityTrails(root) {
   const cacheKey = `hh.st.auto.${root}`;
   const subKey = `hh.st.subdomains.${root}`;
   const histKey = `hh.st.history.${root}`;
-  chrome.storage.local.get([cacheKey, subKey, histKey], items => {
+  const statusKey = `hh.st.status.${root}`;
+  chrome.storage.local.get([cacheKey, subKey, histKey, statusKey], items => {
     const hasBoth = Boolean(items[subKey] && items[histKey]);
-    // Si ya se capturó todo, 30 min de caché; si falló o se cerró antes, reintento en 3 min
-    const cooldown = hasBoth ? 30 * 60 * 1000 : 3 * 60 * 1000;
+    const blocked = items[statusKey] && ['auth', 'blocked'].includes(items[statusKey].status);
+    // 30 min si ya se capturó todo, 10 min si hay sesión caducada/bloqueo,
+    // 3 min si falló o se cerró antes
+    const cooldown = hasBoth ? 30 * 60 * 1000 : blocked ? 10 * 60 * 1000 : 3 * 60 * 1000;
     if (Date.now() - (items[cacheKey] || 0) < cooldown) return;
     chrome.storage.local.set({ [cacheKey]: Date.now() });
     chrome.runtime.sendMessage({ type: 'AUTO_ST', root }, () => { void chrome.runtime.lastError; });
@@ -1006,11 +1009,12 @@ function maybeAutoCaptureSecurityTrails(root) {
 }
 
 async function loadSecurityTrails(root) {
-  const [subdomains, history] = await Promise.all([
+  const [subdomains, history, status] = await Promise.all([
     getStoredItem(`hh.st.subdomains.${root}`),
-    getStoredItem(`hh.st.history.${root}`)
+    getStoredItem(`hh.st.history.${root}`),
+    getStoredItem(`hh.st.status.${root}`)
   ]);
-  return { subdomains, history };
+  return { subdomains, history, status };
 }
 
 function formatShortDate(value) {
@@ -1057,11 +1061,31 @@ function appendHistoryCard(grid, history, root, st, currentIps = []) {
   card.appendChild(heading);
 
   if (!items.length) {
+    const status = st && st.status && st.status.status;
     const empty = document.createElement('div');
     empty.className = 'sd-empty';
-    empty.textContent = hasStSubdomains
-      ? `SecurityTrails no arrojó historial de registros A para ${root}.`
-      : `SecurityTrails no arrojó datos para ${root} (sin subdominios ni historial A). Puede no tener registros publicados o estar protegido por Cloudflare.`;
+    const message = document.createElement('div');
+    if (hasStSubdomains) {
+      message.textContent = `SecurityTrails no arrojó historial de registros A para ${root}.`;
+    } else if (status === 'auth') {
+      message.textContent = `La sesión de SecurityTrails caducó para ${root}: inicia sesión para capturar los datos.`;
+    } else if (status === 'blocked') {
+      message.textContent = `SecurityTrails bloqueó la captura automática (Cloudflare) para ${root}.`;
+    } else if (status === 'empty') {
+      message.textContent = `SecurityTrails no arrojó datos para ${root} (sin subdominios ni historial A).`;
+    } else {
+      message.textContent = `Aún no se pudo capturar información de SecurityTrails para ${root}.`;
+    }
+    empty.appendChild(message);
+    if (!hasStSubdomains) {
+      const link = document.createElement('a');
+      link.className = 'card-link st-open';
+      link.href = `https://securitytrails.com/list/apex_domain/${encodeURIComponent(root)}`;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = status === 'auth' ? 'Iniciar sesión en SecurityTrails' : 'Abrir SecurityTrails';
+      empty.appendChild(link);
+    }
     card.appendChild(empty);
     grid.appendChild(card);
     return;
@@ -1781,8 +1805,11 @@ async function openGroupedWindow() {
     const root = getRootDomain(state.target.hostname);
     const subKey = `hh.st.subdomains.${root}`;
     const histKey = `hh.st.history.${root}`;
-    if (!((subKey in changes || histKey in changes) &&
-        ((changes[subKey] && changes[subKey].newValue) || (changes[histKey] && changes[histKey].newValue)))) return;
+    const statusKey = `hh.st.status.${root}`;
+    const relevant = (subKey in changes && changes[subKey].newValue)
+      || (histKey in changes && changes[histKey].newValue)
+      || (statusKey in changes);
+    if (!relevant) return;
 
     const grid = summaryPanel.body.querySelector('.summary-grid');
     if (!grid) return;
