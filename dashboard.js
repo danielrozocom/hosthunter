@@ -18,7 +18,7 @@ const SOURCES = [
     description: 'Registro y titularidad del dominio',
     kind: 'external',
     icon: 'fileText',
-    build: (url) => `https://www.whois.com/whois/${encodeURIComponent(url.hostname)}`
+    build: (url) => `https://www.whois.com/whois/${encodeURIComponent(getRootDomain(url.hostname))}`
   },
   {
     key: 'hosting',
@@ -118,6 +118,16 @@ function saveTarget(href) {
     localStorage.setItem(STORAGE_KEY_TARGET, href);
   } catch (e) {
     // Almacenamiento no disponible
+  }
+}
+
+/** Muestra el panel en la barra de direcciones como /<dominio>, sin ?target= ni dashboard.html */
+function setCleanRoute(url) {
+  try {
+    const route = `${location.origin}/${encodeURIComponent(getRootDomain(url.hostname))}`;
+    if (location.href !== route) history.replaceState(null, '', route);
+  } catch (e) {
+    // Si no se puede reescribir, se conserva la URL con ?target=
   }
 }
 
@@ -227,7 +237,8 @@ function refreshPanels() {
 
   maybeAutoCaptureSecurityTrails(getRootDomain(state.target.hostname));
   summaryPanel.host.textContent = state.target.hostname;
-  summaryPanel.link.href = `https://www.whois.com/whois/${encodeURIComponent(state.target.hostname)}`;
+  summaryPanel.host.title = state.target.href;
+  summaryPanel.link.href = `https://www.whois.com/whois/${encodeURIComponent(getRootDomain(state.target.hostname))}`;
   loadSummary(summaryPanel);
 }
 
@@ -859,7 +870,7 @@ function renderSummaryLoading(panel) {
 }
 
 function renderSummary(panel, data) {
-  const { hostname, root, rdap, ips, ipInfo, ns, mx, txt, dmarc, whoisFallback, certsPromise, hostingInfo, st, notRegistered } = data;
+  const { hostname, root, pathname, rdap, ips, ipInfo, ns, mx, txt, dmarc, whoisFallback, certsPromise, hostingInfo, st, notRegistered } = data;
   panel.body.innerHTML = '';
 
   if (notRegistered) {
@@ -870,10 +881,14 @@ function renderSummary(panel, data) {
     return;
   }
 
+  const path = pathname && pathname !== '/' ? pathname : '';
+  const targetLabel = hostname === root
+    ? `${hostname}${path}`
+    : `${hostname}${path} · dominio ${root}`;
   const status = document.createElement('div');
   status.className = 'summary-status';
   status.setAttribute('aria-live', 'polite');
-  status.textContent = `Información de ${root} · consultada ${new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hour12: true })}`;
+  status.textContent = `Información de ${targetLabel} · consultada ${new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hour12: true })}`;
   panel.body.appendChild(status);
 
   renderHealthBanner(panel.body, domainHealth(rdap, whoisFallback));
@@ -1492,7 +1507,7 @@ async function loadSummary(panel, force = false) {
   const certsPromise = fetchCertificates(root).catch(() => null);
   const firstIp = ips[0];
   if (notRegistered) {
-    renderSummary(panel, { hostname, root, notRegistered: true });
+    renderSummary(panel, { hostname, root, pathname: targetUrl.pathname, notRegistered: true });
     panel.body.dataset.loaded = '1';
     return;
   }
@@ -1506,7 +1521,7 @@ async function loadSummary(panel, force = false) {
 
   if (requestId !== summaryRequestId) return;
 
-  lastSummaryData = { hostname, root, rdap, ips, a, aaaa, ipInfo, ns, mx, txt, dmarc, whoisFallback, certsPromise, hostingInfo, st, notRegistered: nxDomain && !ns.length && !mx.length && !ips.length };
+  lastSummaryData = { hostname, root, pathname: targetUrl.pathname, rdap, ips, a, aaaa, ipInfo, ns, mx, txt, dmarc, whoisFallback, certsPromise, hostingInfo, st, notRegistered: nxDomain && !ns.length && !mx.length && !ips.length };
   renderSummary(panel, lastSummaryData);
   panel.body.dataset.loaded = '1';
 }
@@ -1549,11 +1564,15 @@ async function openGroupedWindow() {
   createSummaryPanel();
 
   const fromQuery = new URLSearchParams(location.search).get('target');
-  const initial = normalizeTarget(fromQuery || loadSavedTarget() || '');
+  const fromPath = location.pathname !== '/dashboard.html' && location.pathname !== '/'
+    ? decodeURIComponent(location.pathname.slice(1))
+    : '';
+  const initial = normalizeTarget(fromQuery || fromPath || loadSavedTarget() || '');
   if (initial) {
     state.target = initial;
     els.input.value = initial.href;
     document.title = `HostHunter · ${initial.hostname}`;
+    setCleanRoute(initial);
   }
 
   refreshPanels();
@@ -1569,9 +1588,9 @@ async function openGroupedWindow() {
     els.input.classList.remove('invalid');
     state.target = url;
     els.input.value = url.href;
-    history.replaceState(null, '', `?target=${encodeURIComponent(url.href)}`);
     document.title = `HostHunter · ${url.hostname}`;
     saveTarget(url.href);
+    setCleanRoute(url);
     refreshPanels();
   });
 

@@ -39,7 +39,11 @@ async function openDashboard(tab) {
   const url = `${dashboardBase}?target=${encodeURIComponent(target)}`;
 
   const allTabs = await chrome.tabs.query({});
-  const existing = allTabs.find(t => t.url && t.url.startsWith(dashboardBase));
+  // El panel puede estar en dashboard.html?target=... o en la ruta limpia /<dominio>
+  const extensionOrigin = chrome.runtime.getURL('');
+  const existing = allTabs.find(t =>
+    t.url && t.url.startsWith(extensionOrigin) && t.url !== extensionOrigin
+  );
 
   if (existing) {
     await chrome.tabs.update(existing.id, { url, active: true });
