@@ -8,15 +8,18 @@
 
 - 🖱️ **Clic Izquierdo (Panel Unificado):** Con un solo clic en el icono de la extensión mientras visitas cualquier sitio web, HostHunter abre **una sola página propia** con todas las fuentes reunidas:
   - 🔍 **Whois:** Datos del registrador y dominio ([Whois.com](https://www.whois.com)).
+  - 🟠 **DonDominio:** Consulta Whois del registrador ([DonDominio](https://www.dondominio.com/es/whois/)); se abre en pestaña porque su sitio bloquea la incrustación, pero el resultado que consultes allí se captura y aparece en el Resumen.
   - 🌐 **Hosting:** Proveedor de alojamiento web ([Hosting-Checker](https://hosting-checker.net)).
   - 📡 **Subdominios:** Búsqueda y descubrimiento de subdominios ([Digger.tools](https://digger.tools)).
   - 🛡️ **SecurityTrails:** Búsqueda por dominio raíz / apex domain ([SecurityTrails](https://securitytrails.com)).
   - 🧪 **Web-Check:** Análisis técnico completo ([web-check.xyz](https://web-check.xyz)).
 - 🧭 **Resumen centralizado:** datos clave del dominio en un solo lugar, sin salir del panel:
-  - Registrador, fechas de creación/expiración, estado y contacto (RDAP).
+  - Registrador, fechas de creación/expiración, estado y contacto (RDAP y, si el TLD no tiene RDAP, lectura automática de whois.com).
   - Alojamiento: direcciones IP, proveedor, ASN, ISP y ubicación geográfica.
   - Correo: proveedor probable, registros MX, SPF y DMARC.
   - DNS: registros A, AAAA, NS y TXT.
+  - Certificados: historial SSL/TLS vía crt.sh (número de certificados, emisores, último emitido, expiración y nombres/subdominios vistos), inspirado en [Domain Digger](https://github.com/wotschofsky/domain-digger).
+  - DonDominio: último Whois consultado en DonDominio para ese dominio (se captura automáticamente).
 - 🗂️ **Dos formas de verlo:**
   - **Una a la vez:** pestañas dentro del panel para ver cada fuente individualmente.
   - **Vista dividida:** todas las fuentes en cuadrícula al mismo tiempo.

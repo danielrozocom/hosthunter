@@ -21,19 +21,28 @@
     "activeTab",
     "tabs",
     "contextMenus",
-    "tabGroups"
+    "tabGroups",
+    "storage"
   ],
   "host_permissions": [
     "https://rdap.org/*",
     "https://rdap.verisign.com/*",
     "https://cloudflare-dns.com/*",
     "https://dns.google/*",
-    "https://ipwho.is/*"
+    "https://ipwho.is/*",
+    "https://www.whois.com/*",
+    "https://rdap.registry.co/*",
+    "https://crt.sh/*"
   ],
   "content_scripts": [
     {
       "matches": ["*://www.whois.com/whois/*"],
       "js": ["whois_content.js"],
+      "run_at": "document_end"
+    },
+    {
+      "matches": ["*://www.dondominio.com/*"],
+      "js": ["dondominio_content.js"],
       "run_at": "document_end"
     }
   ]

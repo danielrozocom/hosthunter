@@ -20,6 +20,14 @@ const SOURCES = [
     build: (url) => `https://www.whois.com/whois/${url.hostname}`
   },
   {
+    key: 'dondominio',
+    label: 'DonDominio',
+    description: 'Whois del registrador',
+    kind: 'iframe',
+    externalOnly: true,
+    build: () => 'https://www.dondominio.com/es/whois/'
+  },
+  {
     key: 'hosting',
     label: 'Hosting',
     description: 'Proveedor de alojamiento',
@@ -52,6 +60,7 @@ const SOURCES = [
 const COLORS = {
   summary: '#7dd3fc',
   whois: '#4c8dff',
+  dondominio: '#fb923c',
   hosting: '#22c55e',
   subdomains: '#f59e0b',
   securitytrails: '#a855f7',
@@ -243,19 +252,56 @@ function createFramePanel(source) {
   const frameWrap = document.createElement('div');
   frameWrap.className = 'frame-wrap';
 
-  const frame = document.createElement('iframe');
-  frame.title = source.label;
-  frame.referrerPolicy = 'no-referrer';
+  let frame = null;
+  let noteAction = null;
+  let externalLink = null;
 
-  const note = document.createElement('div');
-  note.className = 'frame-note';
-  note.innerHTML = '<span>Si el marco aparece vacío, la fuente bloquea la incrustación.</span><span>Usa ↗ para abrirla en pestaña.</span>';
+  if (source.externalOnly) {
+    // La fuente no permite incrustarse: mostramos un acceso directo.
+    frameWrap.classList.add('external-only');
 
-  frameWrap.append(frame, note);
+    const fallback = document.createElement('div');
+    fallback.className = 'frame-fallback';
+
+    const fallbackText = document.createElement('p');
+    fallbackText.textContent = `${source.label} no permite mostrar su consulta dentro de otro sitio. Cuando consultes un dominio allí, el resultado aparecerá en el Resumen.`;
+
+    externalLink = document.createElement('a');
+    externalLink.className = 'primary';
+    externalLink.target = '_blank';
+    externalLink.rel = 'noopener';
+    externalLink.textContent = `Abrir ${source.label} en pestaña`;
+
+    fallback.append(fallbackText, externalLink);
+    frameWrap.appendChild(fallback);
+  } else {
+    frame = document.createElement('iframe');
+    frame.title = source.label;
+    frame.referrerPolicy = 'no-referrer';
+
+    const note = document.createElement('div');
+    note.className = 'frame-note';
+
+    const noteText = document.createElement('span');
+    noteText.textContent = 'Si el marco aparece vacío, la fuente bloquea la incrustación.';
+
+    noteAction = document.createElement('a');
+    noteAction.className = 'note-action';
+    noteAction.target = '_blank';
+    noteAction.rel = 'noopener';
+    noteAction.textContent = 'Abrir en pestaña';
+
+    note.append(noteText, noteAction);
+    frameWrap.append(frame, note);
+  }
 
   const { head, hostEl, linkEl } = buildPanelHeader(source, {
-    reloadTitle: 'Recargar',
+    reloadTitle: source.externalOnly ? 'Abrir de nuevo' : 'Recargar',
     reload: () => {
+      if (source.externalOnly) {
+        if (externalLink && externalLink.href) window.open(externalLink.href, '_blank', 'noopener');
+        return;
+      }
       delete frame.dataset.url;
       frame.src = 'about:blank';
       refreshPanels();
@@ -265,7 +311,7 @@ function createFramePanel(source) {
   section.append(head, frameWrap);
   els.panels.appendChild(section);
 
-  const panel = { section, frame, link: linkEl, host: hostEl };
+  const panel = { section, frame, link: linkEl, host: hostEl, noteLink: noteAction, externalLink };
   panelMap.set(source.key, panel);
   return panel;
 }
@@ -323,6 +369,11 @@ function refreshPanels() {
     const url = source.build(state.target);
     panel.link.href = url;
     panel.host.textContent = state.target.hostname;
+    if (panel.noteLink) panel.noteLink.href = url;
+    if (panel.externalLink) {
+      panel.externalLink.href = url;
+      return;
+    }
 
     if (panel.frame.dataset.url !== url) {
       panel.frame.dataset.url = url;
@@ -335,6 +386,7 @@ function refreshPanels() {
 
 let summaryRequestId = 0;
 let lastSummaryKey = '';
+let lastSummaryData = null;
 
 async function fetchJson(url, options = {}, timeoutMs = 12000) {
   const controller = new AbortController();
@@ -366,7 +418,29 @@ async function dnsQuery(name, type) {
 }
 
 async function fetchRdap(rootDomain) {
-  return fetchJson(`https://rdap.org/domain/${encodeURIComponent(rootDomain)}`);
+  // Algunos proxies/bootstrap fallan con redirecciones entre orígenes o no
+  // listan ciertos TLD. Los endpoints directos vienen del proyecto Domain
+  // Digger (github.com/wotschofsky/domain-digger).
+  const tld = rootDomain.split('.').pop().toLowerCase();
+  const direct = {
+    com: `https://rdap.verisign.com/com/v1/domain/${encodeURIComponent(rootDomain)}`,
+    net: `https://rdap.verisign.com/net/v1/domain/${encodeURIComponent(rootDomain)}`,
+    co: `https://rdap.registry.co/co/domain/${encodeURIComponent(rootDomain)}`
+  }[tld];
+
+  const attempts = [];
+  if (direct) attempts.push(direct);
+  attempts.push(`https://rdap.org/domain/${encodeURIComponent(rootDomain)}`);
+
+  let lastError;
+  for (const url of attempts) {
+    try {
+      return await fetchJson(url);
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError;
 }
 
 async function fetchIpInfo(ip) {
@@ -443,6 +517,168 @@ function inferMailProvider(mxRecords) {
   return 'Proveedor personalizado';
 }
 
+// ── DonDominio (capturado por el content script) ───────────────────────────
+
+function getStoredDonDominio(root) {
+  return new Promise(resolve => {
+    chrome.storage.local.get(`hh.dondominio.${root}`, items => {
+      resolve(items[`hh.dondominio.${root}`] || null);
+    });
+  });
+}
+
+function parseWhoisText(text) {
+  const info = { registrar: '', created: '', expires: '', updated: '', nameservers: [], emails: [], statuses: [] };
+
+  String(text).split(/\r?\n/).forEach(line => {
+    const match = line.match(/^\s*([A-Za-z][A-Za-z0-9 /_-]*?)\s*:\s*(.+?)\s*$/);
+    if (!match) return;
+
+    const key = match[1].trim().toLowerCase();
+    const value = match[2].trim();
+
+    if (!info.registrar && (key === 'registrar' || key === 'sponsoring registrar')) info.registrar = value;
+    if (!info.created && ['creation date', 'created', 'registered on', 'registration time'].includes(key)) info.created = value;
+    if (!info.expires && ['registry expiry date', 'registrar registration expiration date', 'expiration date', 'expires on', 'expiry date', 'expiration time'].includes(key)) info.expires = value;
+    if (!info.updated && ['updated date', 'last updated', 'last-update', 'last update'].includes(key)) info.updated = value;
+    if (['name server', 'nameserver', 'nserver'].includes(key)) info.nameservers.push(value.toLowerCase());
+    if (key.includes('email')) info.emails.push(value);
+    if (key === 'domain status' || key === 'status') info.statuses.push(value);
+  });
+
+  return info;
+}
+
+const uniqueValues = (values) => [...new Set(values.filter(Boolean))];
+
+function createDonDominioCard(record) {
+  const card = document.createElement('article');
+  card.className = 'summary-card';
+
+  const heading = document.createElement('h3');
+  heading.textContent = 'DonDominio';
+  card.appendChild(heading);
+
+  if (!record) {
+    const empty = document.createElement('p');
+    empty.className = 'summary-empty';
+    empty.textContent = 'Sin datos capturados. Abre la pestaña DonDominio, consulta el dominio y el resultado se traerá aquí automáticamente.';
+    card.appendChild(empty);
+    return card;
+  }
+
+  const info = parseWhoisText(record.text);
+  const rows = [
+    ['Consultado', `${record.domain} · ${formatDate(new Date(record.capturedAt).toISOString())}`],
+    ['Registrador', info.registrar],
+    ['Creado', info.created ? formatDate(info.created) : ''],
+    ['Expira', info.expires ? formatDate(info.expires) : ''],
+    ['Actualizado', info.updated ? formatDate(info.updated) : ''],
+    ['Servidores DNS', uniqueValues(info.nameservers).join('\n')],
+    ['Correos', uniqueValues(info.emails).join('\n')],
+    ['Estado', uniqueValues(info.statuses).join('\n')]
+  ].filter(([, value]) => value);
+
+  const dl = document.createElement('dl');
+  rows.forEach(([label, value]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    dl.append(dt, dd);
+  });
+  card.appendChild(dl);
+
+  const details = document.createElement('details');
+  const detailsSummary = document.createElement('summary');
+  detailsSummary.textContent = 'Ver Whois completo';
+  const pre = document.createElement('pre');
+  pre.className = 'whois-raw';
+  pre.textContent = record.text;
+  details.append(detailsSummary, pre);
+  card.appendChild(details);
+
+  return card;
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !state.target || !lastSummaryData) return;
+
+  const key = `hh.dondominio.${getRootDomain(state.target.hostname)}`;
+  if (!(key in changes)) return;
+
+  const panel = panelMap.get('summary');
+  if (!panel) return;
+
+  lastSummaryData = { ...lastSummaryData, dondominio: changes[key].newValue || null };
+  renderSummary(panel, lastSummaryData);
+});
+
+// ── Respaldo: HTML de whois.com cuando RDAP no está disponible ─────────────
+
+const WHOIS_LABEL_ES = {
+  'registrar': 'Registrador',
+  'registered on': 'Creado',
+  'creation date': 'Creado',
+  'expires on': 'Expira',
+  'registry expiry date': 'Expira',
+  'expiration date': 'Expira',
+  'updated on': 'Actualizado',
+  'updated date': 'Actualizado',
+  'status': 'Estado',
+  'domain status': 'Estado',
+  'name servers': 'Servidores DNS',
+  'name server': 'Servidores DNS',
+  'dnssec': 'DNSSEC',
+  'registrant email': 'Correo del titular',
+  'admin email': 'Correo admin',
+  'tech email': 'Correo técnico',
+  'abuse email': 'Correo de abuso',
+  'registrant organization': 'Organización',
+  'registrant country': 'País'
+};
+
+function translateWhoisLabel(label) {
+  return WHOIS_LABEL_ES[label.trim().toLowerCase()] || label;
+}
+
+/**
+ * Lee la página pública de whois.com y extrae sus filas etiqueta/valor.
+ * Sirve como respaldo para TLDs sin servicio RDAP (p. ej. .co).
+ */
+async function fetchWhoisComFallback(rootDomain) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+
+  let html;
+  try {
+    const response = await fetch(`https://www.whois.com/whois/${encodeURIComponent(rootDomain)}`, { signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    html = await response.text();
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+
+  const rows = {};
+  doc.querySelectorAll('.df-row').forEach(row => {
+    const label = row.querySelector('.df-label')?.textContent.trim().replace(/:$/, '');
+    const value = row.querySelector('.df-value')?.textContent.trim();
+    if (!label || !value) return;
+    rows[label] = rows[label] ? `${rows[label]}\n${value}` : value;
+  });
+
+  if (!Object.keys(rows).length) {
+    const pre = doc.querySelector('pre');
+    const text = pre && pre.textContent.trim();
+    if (text) rows.Whois = text.slice(0, 4000);
+  }
+
+  if (!Object.keys(rows).length) throw new Error('sin datos');
+  return rows;
+}
+
 function createCard(title, rows) {
   const card = document.createElement('article');
   card.className = 'summary-card';
@@ -472,7 +708,7 @@ function renderSummaryLoading(panel) {
 }
 
 function renderSummary(panel, data) {
-  const { hostname, root, rdap, ips, a, aaaa, ipInfo, ns, mx, txt, dmarc } = data;
+  const { hostname, root, rdap, ips, a, aaaa, ipInfo, ns, mx, txt, dmarc, dondominio, whoisFallback } = data;
   panel.body.innerHTML = '';
 
   const status = document.createElement('div');
@@ -493,11 +729,18 @@ function renderSummary(panel, data) {
     domainRows.push(['Actualizado', formatDate(rdap.updated)]);
     if (rdap.statuses.length) domainRows.push(['Estado', rdap.statuses.join('\n')]);
     if (rdap.emails.length) domainRows.push(['Contacto', rdap.emails.join('\n')]);
+  } else if (whoisFallback) {
+    domainRows.push(['Fuente', 'whois.com (RDAP no disponible)']);
+    Object.entries(whoisFallback).forEach(([label, value]) => {
+      if (label.toLowerCase() === 'domain') return;
+      domainRows.push([translateWhoisLabel(label), value]);
+    });
   } else {
     domainRows.push(['Registro', 'RDAP no disponible para este dominio']);
     domainRows.push(['Sugerencia', 'Consulta la pestaña Whois']);
   }
   grid.appendChild(createCard('Dominio', domainRows));
+  grid.appendChild(createDonDominioCard(dondominio));
 
   // Alojamiento
   const hostingRows = [
@@ -532,7 +775,88 @@ function renderSummary(panel, data) {
     ['TXT', txt.length ? txt.join('\n') : '—']
   ]));
 
+  // Certificados (se consultan aparte para no retrasar el resto)
+  appendCertificatesCard(grid, root);
+
   panel.body.appendChild(grid);
+}
+
+// ── Certificados (crt.sh, la misma fuente que usa Domain Digger) ───────────
+
+async function fetchCertificates(root) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(`https://crt.sh/?Identity=${encodeURIComponent(root)}&output=json`, { signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (!Array.isArray(data)) throw new Error('formato inesperado');
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function summarizeCertificates(certs, root) {
+  const names = new Set();
+  const issuers = new Set();
+  let latest = null;
+
+  certs.forEach(cert => {
+    String(cert.name_value || '').split(/\n/).forEach(name => {
+      const clean = name.trim().toLowerCase().replace(/^\*\./, '');
+      if (clean && (clean === root || clean.endsWith(`.${root}`))) names.add(clean);
+    });
+    if (cert.issuer_name) issuers.add(cert.issuer_name);
+    const stamp = Date.parse(cert.entry_timestamp || cert.not_before || '');
+    if (!Number.isNaN(stamp) && (!latest || stamp > latest.stamp)) latest = { stamp, cert };
+  });
+
+  return { total: certs.length, issuers: [...issuers], names: [...names].sort(), latest };
+}
+
+function appendCertificatesCard(grid, root) {
+  const card = document.createElement('article');
+  card.className = 'summary-card';
+
+  const heading = document.createElement('h3');
+  heading.textContent = 'Certificados';
+
+  const dl = document.createElement('dl');
+  card.append(heading, dl);
+  grid.appendChild(card);
+
+  const addRow = (label, value) => {
+    if (!value) return;
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    dl.append(dt, dd);
+  };
+
+  addRow('Estado', 'Consultando crt.sh…');
+
+  fetchCertificates(root)
+    .then(certs => {
+      if (!card.isConnected) return; // El resumen ya se volvió a dibujar
+      const info = summarizeCertificates(certs, root);
+      dl.innerHTML = '';
+      addRow('Certificados emitidos', String(info.total));
+      if (info.latest) {
+        addRow('Último emitido', formatDate(new Date(info.latest.stamp).toISOString()));
+        addRow('Última expiración', formatDate(info.latest.cert.not_after));
+      }
+      addRow('Emisores', info.issuers.slice(0, 6).join('\n'));
+      const shown = info.names.slice(0, 15);
+      if (info.names.length > shown.length) shown.push(`… y ${info.names.length - shown.length} más`);
+      addRow('Nombres vistos', shown.join('\n'));
+    })
+    .catch(() => {
+      if (!card.isConnected) return;
+      dl.innerHTML = '';
+      addRow('Estado', 'No disponible (crt.sh no respondió)');
+    });
 }
 
 async function loadSummary(panel, force = false) {
@@ -572,19 +896,17 @@ async function loadSummary(panel, force = false) {
   const dmarc = valueOr(results[6], []).map(cleanTxt);
   const ips = [...a, ...aaaa];
 
-  let ipInfo = null;
   const firstIp = ips[0];
-  if (firstIp) {
-    try {
-      ipInfo = await fetchIpInfo(firstIp);
-    } catch (e) {
-      ipInfo = null;
-    }
-  }
+  const [ipInfo, dondominio, whoisFallback] = await Promise.all([
+    firstIp ? fetchIpInfo(firstIp).catch(() => null) : Promise.resolve(null),
+    getStoredDonDominio(root),
+    rdap ? Promise.resolve(null) : fetchWhoisComFallback(root).catch(() => null)
+  ]);
 
   if (requestId !== summaryRequestId) return;
 
-  renderSummary(panel, { hostname, root, rdap, ips, a, aaaa, ipInfo, ns, mx, txt, dmarc });
+  lastSummaryData = { hostname, root, rdap, ips, a, aaaa, ipInfo, ns, mx, txt, dmarc, dondominio, whoisFallback };
+  renderSummary(panel, lastSummaryData);
   panel.body.dataset.loaded = '1';
 }
 

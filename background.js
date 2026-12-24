@@ -8,6 +8,13 @@ const tools = {
     match: "*://www.whois.com/whois/*",
     urlPrefix: "https://www.whois.com/whois/"
   },
+  dondominio: {
+    id: "open-dondominio",
+    title: "Consultar Whois (DonDominio)",
+    getUrl: () => `https://www.dondominio.com/es/whois/`,
+    match: "*://www.dondominio.com/*",
+    urlPrefix: "https://www.dondominio.com/es/whois/"
+  },
   hosting: {
     id: "open-hosting",
     title: "Consultar Hosting",
@@ -38,7 +45,7 @@ const tools = {
   }
 };
 
-const ALL_TOOL_KEYS = ['whois', 'hosting', 'subdomains', 'securitytrails', 'webcheck'];
+const ALL_TOOL_KEYS = ['whois', 'dondominio', 'hosting', 'subdomains', 'securitytrails', 'webcheck'];
 
 // ── Menú contextual ──────────────────────────────────────────────────────────
 // El menú se reconstruye al instalar, al arrancar Chrome y al reactivarse el
@@ -57,6 +64,7 @@ function buildContextMenus() {
       { id: "open-grouped-window", title: "Abrir todas en una ventana", contexts: ["action"] },
       { id: "sep-1", type: "separator",                                contexts: ["action"] },
       { id: tools.whois.id,          title: tools.whois.title,          contexts: ["action"] },
+      { id: tools.dondominio.id,      title: tools.dondominio.title,      contexts: ["action"] },
       { id: tools.hosting.id,        title: tools.hosting.title,        contexts: ["action"] },
       { id: tools.subdomains.id,     title: tools.subdomains.title,     contexts: ["action"] },
       { id: tools.securitytrails.id, title: tools.securitytrails.title, contexts: ["action"] },
@@ -189,6 +197,23 @@ async function openGroupedWindow(tab, toolKeys = ALL_TOOL_KEYS) {
   await chrome.tabGroups.update(groupId, { title: 'HostHunter', color: 'blue' });
 }
 
+// ── Capturas de DonDominio ───────────────────────────────────────────────────
+// El content script de dondominio.com envía el Whois que el usuario consulta
+// allí; lo guardamos para mostrarlo en el Resumen del panel.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || message.type !== 'DONDOMINIO_WHOIS') return;
+  if (!sender.url || !sender.url.startsWith('https://www.dondominio.com/')) return;
+
+  const domain = String(message.domain || '').trim().toLowerCase();
+  const text = String(message.text || '');
+  if (!domain || !text) return;
+
+  const root = getRootDomain(domain);
+  const record = { domain, root, text, capturedAt: message.capturedAt || Date.now() };
+  chrome.storage.local.set({ [`hh.dondominio.${root}`]: record });
+  sendResponse({ ok: true });
+});
+
 // ── Listeners de clic ────────────────────────────────────────────────────────
 
 // Clic izquierdo: abre el panel unificado con todas las fuentes para la pestaña activa
@@ -203,6 +228,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
   const targetIndex = tab.index + 1;
   if (info.menuItemId === tools.whois.id)          processTab('whois', tab, targetIndex);
+  if (info.menuItemId === tools.dondominio.id)      processTab('dondominio', tab, targetIndex);
   if (info.menuItemId === tools.hosting.id)        processTab('hosting', tab, targetIndex);
   if (info.menuItemId === tools.subdomains.id)     processTab('subdomains', tab, targetIndex);
   if (info.menuItemId === tools.securitytrails.id) processTab('securitytrails', tab, targetIndex);

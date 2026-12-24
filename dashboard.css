@@ -340,16 +340,51 @@ button, input { font: inherit; color: inherit; }
   background: #fff;
 }
 
+.frame-wrap.external-only { background: var(--background); }
+
+.frame-fallback {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted-foreground);
+}
+.frame-fallback p { margin: 0; max-width: 360px; font-size: 13px; }
+.frame-fallback .primary { text-decoration: none; }
+
 .frame-note {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 5px 10px;
+  padding: 5px 8px 5px 10px;
   font-size: 10.5px;
   color: var(--muted-foreground);
   background: var(--background);
   border-top: 1px solid var(--border);
 }
+
+.note-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 4px);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color .15s;
+}
+.note-action:hover { background: var(--accent); }
 
 /* ── Resumen centralizado ────────────────────────────────────────────────── */
 
@@ -424,6 +459,35 @@ button, input { font: inherit; color: inherit; }
   font-size: 13px;
   word-break: break-word;
   white-space: pre-line;
+}
+
+.summary-empty {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+
+.summary-card details { margin-top: 12px; }
+
+.summary-card summary {
+  cursor: pointer;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  user-select: none;
+}
+.summary-card summary:hover { color: var(--foreground); }
+
+.whois-raw {
+  margin: 8px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: calc(var(--radius) - 4px);
+  background: var(--muted);
+  color: var(--foreground);
+  font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* ── Estado vacío ────────────────────────────────────────────────────────── */
