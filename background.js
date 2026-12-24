@@ -93,7 +93,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const prev = existing[key] && Array.isArray(existing[key].items) ? existing[key].items : [];
       const isSubdomains = message.type === 'SECURITYTRAILS_SUBDOMAINS';
       const identity = item => isSubdomains
-        ? String(item.host || '').toLowerCase()
+        ? String(item.host || '').trim().toLowerCase().replace(/^\*\./, '').replace(/\.$/, '')
         : `${(item.ips || []).join(',')}|${item.firstSeen || ''}`;
 
       const byId = new Map();

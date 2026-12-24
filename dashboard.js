@@ -973,7 +973,7 @@ function renderSummary(panel, data) {
 
   // Certificados y Subdominios comparten la misma consulta de certificados
   appendCertificatesCard(grid, root, certsPromise, hostingInfo && hostingInfo.issuer);
-  appendSubdomainsCard(grid, root, certsPromise, st && st.subdomains);
+  appendSubdomainsCard(grid, root, certsPromise, st && st.subdomains, hostname);
   appendHistoryCard(grid, st && st.history, root, st, ips);
 
 
@@ -1020,6 +1020,28 @@ function formatShortDate(value) {
     : String(value || '—');
 }
 
+/** Duración legible entre alta y última fecha de un registro del historial. */
+function formatDuration(from, to) {
+  const start = toCalendarDate(from);
+  const end = toCalendarDate(to || new Date());
+  if (!start || !end) return '—';
+  if (end < start) return '—';
+  let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+  let days = end.getDate() - start.getDate();
+  if (days < 0) {
+    months -= 1;
+    days += new Date(end.getFullYear(), end.getMonth(), 0).getDate();
+  }
+  if (months < 0) return '< 1 mes';
+  const years = Math.floor(months / 12);
+  const rem = months % 12;
+  const parts = [];
+  if (years) parts.push(`${years} ${years === 1 ? 'año' : 'años'}`);
+  if (rem) parts.push(`${rem} ${rem === 1 ? 'mes' : 'meses'}`);
+  if (!years && !rem) parts.push(`${days} ${days === 1 ? 'día' : 'días'}`);
+  return parts.join(', ') || '—';
+}
+
 function appendHistoryCard(grid, history, root, st, currentIps = []) {
   const card = document.createElement('article');
   card.className = 'summary-card full-width';
@@ -1055,23 +1077,63 @@ function appendHistoryCard(grid, history, root, st, currentIps = []) {
     mini.textContent = `${currentCount} vigente${currentCount === 1 ? '' : 's'} · ${sorted.length} registros`;
   }
 
+  const head = document.createElement('div');
+  head.className = 'hist-head';
+  head.innerHTML = '<span>IPS</span><span>PROVEEDOR</span><span>RANGO</span><span>DURACIÓN</span>';
+  card.appendChild(head);
+
   const list = document.createElement('ul');
-  list.className = 'sd-list';
+  list.className = 'sd-list hist-list';
   const DEFAULT_ROWS = 5;
   let expanded = false;
+
+  // Tamaño de cada grupo consecutivo del mismo proveedor
+  const groupSizes = sorted.map((entry, i) => {
+    const org = entry.org || '—';
+    let size = 1;
+    while (sorted[i + size] && (sorted[i + size].org || '—') === org) size += 1;
+    return size;
+  });
 
   const render = () => {
     list.innerHTML = '';
     sorted.slice(0, expanded ? sorted.length : DEFAULT_ROWS).forEach((entry, index) => {
       const ips = entry.ips || [];
       const active = isCurrent(entry, index);
+      const org = entry.org || '—';
+      const groupStart = index === 0 || (sorted[index - 1].org || '—') !== org;
       const li = document.createElement('li');
-      li.className = `sd-item hist-item${active ? ' is-live' : ''}`;
-      li.innerHTML = '<span class="sd-dot"></span><span class="sd-name sd-ips"></span><span class="sd-badge"></span><span class="sd-date"></span>';
-      li.querySelector('.sd-name').textContent = ips.join(' · ') || '—';
+      li.className = `sd-item hist-item${active ? ' is-live' : ''}${groupStart && index > 0 ? ' hist-group-start' : ''}`;
+      li.innerHTML = '<span class="sd-dot"></span><span class="sd-ip-cell"><span class="sd-ips"></span><span class="sd-badge"></span></span><span class="sd-org"></span><span class="sd-range"></span><span class="sd-duration"></span>';
+      li.querySelector('.sd-ips').textContent = ips.join(' · ') || '—';
+      const orgCell = li.querySelector('.sd-org');
+      if (groupStart) {
+        const orgDomain = providerDomainFor(org);
+        if (orgDomain) {
+          const img = document.createElement('img');
+          img.className = 'provider-logo sd-org-logo';
+          img.src = providerLogoUrl(orgDomain);
+          img.alt = '';
+          img.loading = 'lazy';
+          img.addEventListener('error', () => img.remove());
+          const label = document.createElement('span');
+          label.textContent = org;
+          orgCell.append(img, label);
+        } else {
+          orgCell.textContent = org;
+        }
+        const count = document.createElement('span');
+        count.className = 'sd-org-count';
+        count.textContent = String(groupSizes[index]);
+        count.title = `${groupSizes[index]} registros de ${org}`;
+        orgCell.appendChild(count);
+      }
       li.querySelector('.sd-badge').textContent = active ? 'Vigente' : '';
-      li.querySelector('.sd-date').textContent = entry.lastSeen ? formatShortDate(entry.lastSeen) : '—';
-      li.title = entry.org || '';
+      li.querySelector('.sd-range').textContent = [
+        entry.firstSeen && formatShortDate(entry.firstSeen),
+        entry.lastSeen && formatShortDate(entry.lastSeen)
+      ].filter(Boolean).join(' → ') || '—';
+      li.querySelector('.sd-duration').textContent = formatDuration(entry.firstSeen, entry.lastSeen);
       list.appendChild(li);
     });
   };
@@ -1323,32 +1385,38 @@ async function resolveLiveRecord(host) {
 }
 
 /**
- * Una sola prueba HTTP(S). Devuelve el código si la respuesta final pertenece
- * al mismo host (o su variante www), o null si falla / redirige a otro dominio.
+ * Una sola prueba HTTP(S) sin seguir redirecciones: el propio host responde
+ * 2xx/3xx/4xx/5xx, o null si falla (TLS, red) o es solo un upgrade HTTP->HTTPS.
  */
-async function probeUrl(url, host, expected, method) {
+async function probeUrl(url, expected, method) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const response = await fetch(url, {
       method,
-      redirect: 'follow',
+      redirect: 'manual',
       credentials: 'omit',
       // Evita que Chrome abra el diálogo nativo de usuario/contraseña en hosts con Basic Auth
       headers: { Authorization: 'Basic Zm9vOmJhcg==' },
       signal: controller.signal
     });
     if (method === 'GET') response.body?.cancel().catch(() => {});
-    // Un salto a otro dominio (p. ej. HTTP -> sitio ajeno con 200) no prueba
-    // que este subdominio responda; solo se acepta el mismo host o su variante www.
-    const finalUrl = response.url || (response.redirected ? '' : url);
-    const finalHost = finalUrl ? new URL(finalUrl).hostname.toLowerCase() : '';
-    const sameHost = Boolean(finalHost) && (
-      finalHost === expected
-      || finalHost === `www.${expected}`
-      || expected === `www.${finalHost}`
-    );
-    return sameHost ? response.status : null;
+    if (response.type === 'opaqueredirect') return url.startsWith('https:') ? 302 : null;
+
+    const status = response.status;
+    if (status >= 300 && status < 400) {
+      const location = response.headers.get('location');
+      if (!location) return status;
+      let resolved;
+      try { resolved = new URL(location, url); } catch (e) { return status; }
+      const sameRoot = getRootDomain(resolved.hostname.toLowerCase()) === getRootDomain(expected);
+      // Por HTTP, un salto a HTTPS (upgrade de Cloudflare o redirect ajeno) no
+      // prueba nada: solo cuenta si la consulta HTTPS al host realmente responde.
+      if (url.startsWith('http:') && (resolved.protocol === 'https:' || !sameRoot)) return null;
+    }
+    // Cualquier 3xx devuelto por el host por HTTPS (aunque apunte a Notion o
+    // al apex) demuestra que el subdominio sí está activo.
+    return status;
   } catch (e) {
     return null;
   } finally {
@@ -1365,9 +1433,9 @@ async function checkHttpStatus(host) {
   const expected = host.toLowerCase();
   for (const scheme of ['https', 'http']) {
     const url = `${scheme}://${host}/`;
-    const head = await probeUrl(url, host, expected, 'HEAD');
+    const head = await probeUrl(url, expected, 'HEAD');
     if (head !== null && isHttpAlive(head)) return head;
-    const get = await probeUrl(url, host, expected, 'GET');
+    const get = await probeUrl(url, expected, 'GET');
     if (get !== null) return get;
     if (head !== null) return head;
   }
@@ -1379,7 +1447,15 @@ function isHttpAlive(status) {
   return status !== null && status !== undefined && ((status < 400) || status === 401 || status === 403);
 }
 
-function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
+function normalizeHost(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\*\./, '')
+    .replace(/\.$/, '');
+}
+
+function appendSubdomainsCard(grid, root, certsPromise, stSubdomains, currentHost = '') {
   const card = document.createElement('article');
   card.className = 'summary-card full-width';
   card.dataset.card = 'subdomains';
@@ -1418,7 +1494,9 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
   const render = (rows) => {
     currentRows = rows;
     const needle = filter.value.trim().toLowerCase();
-    const filtered = needle ? rows.filter(r => r.host.includes(needle)) : rows;
+    const seen = new Set();
+    const filtered = (needle ? rows.filter(r => r.host.includes(needle)) : rows)
+      .filter(r => !seen.has(r.host) && seen.add(r.host));
     list.innerHTML = '';
     if (!filtered.length) {
       const empty = document.createElement('li');
@@ -1431,7 +1509,7 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
     filtered.forEach(row => {
       const li = document.createElement('li');
       li.className = `sd-item${row.live ? ' is-live' : ''}`;
-      li.innerHTML = `<span class="sd-dot"></span><span class="sd-name"></span><span class="sd-ip"></span>${row.live ? '<span class="sd-badge">Vigente</span>' : ''}<a class="icon-btn" target="_blank" rel="noopener"></a>`;
+      li.innerHTML = `<span class="sd-dot"></span><span class="sd-name"></span><span class="sd-ip"></span><span class="sd-ns"></span>${row.live ? '<span class="sd-badge">Vigente</span>' : ''}<a class="icon-btn" target="_blank" rel="noopener"></a>`;
       li.querySelector('.sd-name').textContent = row.host;
       const httpError = row.http !== null && row.http !== undefined && !isHttpAlive(row.http);
       const unverified = !row.checked && Boolean(row.ip);
@@ -1444,6 +1522,11 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
       if (httpError) li.title = `El subdominio resuelve DNS pero responde HTTP ${row.http}`;
       else if (unverified) li.title = 'Fuera del límite de verificación HTTP; no se cuenta como vigente';
       else if (!row.live && row.ip) li.title = 'Resuelve DNS pero no respondió por HTTPS ni HTTP (error TLS o caído)';
+      const nsEl = li.querySelector('.sd-ns');
+      if (row.ns && row.ns.length) {
+        nsEl.textContent = `NS: ${row.ns.join(' · ')}`;
+        nsEl.title = row.ns.join('\n');
+      }
       const link = li.querySelector('a');
       link.href = `https://${row.host}`;
       link.title = `Abrir ${row.host}`;
@@ -1463,27 +1546,38 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
   Promise.all([
     fetchSubdomainCenter(root).catch(() => []),
     fetchHackerTargetHostsearch(root).catch(() => []),
-    (certsPromise || fetchCertificates(root).catch(() => null)).then(r => extractSubdomainsFromCerts(r, root)).catch(() => [])
-  ]).then(([center, hostsearch, certNames]) => {
+    (certsPromise || fetchCertificates(root).catch(() => null)).then(r => extractSubdomainsFromCerts(r, root)).catch(() => []),
+    dnsQuery(root, 'NS').catch(() => [])
+  ]).then(([center, hostsearch, certNames, rootNs]) => {
     if (!card.isConnected) return;
     sk.remove();
+    const apex = normalizeHost(root);
+    const rootNsSet = new Set(rootNs.map(n => String(n).toLowerCase().replace(/\.$/, '')));
     const stItems = stSubdomains && Array.isArray(stSubdomains.items) ? stSubdomains.items : [];
-    const knownIps = new Map(hostsearch.map(r => [r.host, r.ip]));
-    const stByHost = new Map(stItems.map(r => [r.host.toLowerCase(), r]));
-    // Solo subdominios reales: se excluye el dominio base (apex)
+    const knownIps = new Map(hostsearch.map(r => [normalizeHost(r.host), r.ip]));
+    const stByHost = new Map(stItems.map(r => [normalizeHost(r.host), r]));
+    // Unificar todas las fuentes antes de deduplicar: sin mayúsculas, punto
+    // final ni comodines, para que el mismo host no aparezca dos veces.
     const candidates = [...new Set([
-      ...stItems.map(r => r.host.toLowerCase()),
+      ...stItems.map(r => r.host),
       ...center,
       ...hostsearch.map(r => r.host),
       ...certNames
-    ])].filter(h => h && h.endsWith(`.${root}`) && h !== root).sort();
+    ].map(normalizeHost))].filter(h =>
+      h && h.endsWith(`.${apex}`) && h !== apex && h !== normalizeHost(currentHost)
+    ).sort();
     if (!candidates.length) {
       count.textContent = 'Sin subdominios';
       return;
     }
 
-    const LIMIT = 60;
-    const toCheck = candidates.slice(0, LIMIT);
+    const LIMIT = 120;
+    // Primero los que ya tienen IP/hosting en fuentes pasivas, para no dejar
+    // subdominios activos sin verificar por estar al final del alfabeto.
+    const hasPassive = host => knownIps.has(host) || Boolean(stByHost.get(host) && stByHost.get(host).hosting);
+    const toCheck = [...candidates]
+      .sort((a, b) => Number(hasPassive(b)) - Number(hasPassive(a)) || a.localeCompare(b))
+      .slice(0, LIMIT);
     // Solo se marca «Vigente» tras verificar HTTP real; las fuentes pasivas
     // aportan la IP, no garantizan que el sitio siga respondiendo.
     const rows = candidates.map(host => {
@@ -1493,6 +1587,7 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
         live: false,
         ip: knownIps.get(host) || (st && st.hosting) || '',
         http: null,
+        ns: [],
         checked: false
       };
     });
@@ -1509,7 +1604,12 @@ function appendSubdomainsCard(grid, root, certsPromise, stSubdomains) {
 
         // Verificación HTTP real para descartar DNS comodín, 404/5xx y fallos TLS,
         // incluso si una fuente pasiva ya había confirmado DNS/IP (pueden estar obsoletos).
-        const status = await checkHttpStatus(host);
+        const [status, nsRecords] = await Promise.all([
+          checkHttpStatus(host),
+          dnsQuery(host, 'NS').catch(() => [])
+        ]);
+        // Solo NS propios del subdominio (delegación), no los heredados del apex
+        row.ns = nsRecords.filter(n => !rootNsSet.has(String(n).toLowerCase().replace(/\.$/, '')));
         row.checked = true;
         row.http = status;
         row.live = Boolean(ip) && isHttpAlive(status);
@@ -1693,7 +1793,8 @@ async function openGroupedWindow() {
     loadSecurityTrails(root).then(st => {
       if (!grid.isConnected) return;
       const certs = lastSummaryData && lastSummaryData.root === root ? lastSummaryData.certsPromise : null;
-      appendSubdomainsCard(grid, root, certs, st && st.subdomains);
+      appendSubdomainsCard(grid, root, certs, st && st.subdomains,
+        lastSummaryData && lastSummaryData.root === root ? lastSummaryData.hostname : '');
       appendHistoryCard(grid, st && st.history, root, st,
         lastSummaryData && lastSummaryData.root === root ? lastSummaryData.ips : []);
     });
