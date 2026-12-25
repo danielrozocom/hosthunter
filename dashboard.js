@@ -227,7 +227,7 @@ function createSummaryPanel() {
   return summaryPanel;
 }
 
-function refreshPanels() {
+function refreshPanels(force = false) {
   const hasTarget = Boolean(state.target);
   els.empty.classList.toggle('hidden', hasTarget);
   els.panels.classList.toggle('hidden', !hasTarget);
@@ -239,7 +239,7 @@ function refreshPanels() {
   summaryPanel.host.textContent = state.target.hostname;
   summaryPanel.host.title = state.target.href;
   summaryPanel.link.href = `https://www.whois.com/whois/${encodeURIComponent(getRootDomain(state.target.hostname))}`;
-  loadSummary(summaryPanel);
+  loadSummary(summaryPanel, force);
 }
 
 // ── Resumen centralizado (RDAP + DNS + IP + certificados) ──────────────────
@@ -1796,6 +1796,13 @@ async function openGroupedWindow() {
   els.toggleTheme.addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     applyTheme(next);
+  });
+
+  // Refrescar la solicitud actual cuando el usuario vuelve a pulsar la acción de la extensión
+  chrome.runtime.onMessage.addListener((message) => {
+    if (!message || message.type !== 'HH_REFRESH') return;
+    if (!state.target || !summaryPanel) return;
+    refreshPanels(true);
   });
 
   // Actualizar SOLO Subdominios e Historial cuando llega una captura de
